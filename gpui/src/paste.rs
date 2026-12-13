@@ -5,8 +5,11 @@
 //! keyboard, ⌘A (for a whole box) and ⌘V; and 450 ms later the clipboard is put back, unless
 //! something else wrote to it meanwhile. If the app never takes the keyboard back (it quit, or
 //! something else came forward), nothing is pasted and the answer stays on the clipboard, so it
-//! never lands in another app. Under test, the last step is done through Accessibility instead,
-//! never touching the clipboard or the keyboard (`TextBridge.writeForVerify`).
+//! never lands in another app. On Windows a whole box is read back after the keys: an app that
+//! finds the clipboard open in another program when it goes to read it pastes nothing and never
+//! tries again, so a box seen untouched is pasted into once more (`see_it_land`). Under test,
+//! the last step is done through Accessibility instead, never touching the clipboard or the
+//! keyboard (`TextBridge.writeForVerify`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -62,6 +65,108 @@ const FOCUS_POLL_MS: [u64; 27] = [
     5, 5, 10, 15, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25,
 ];
 
+/// What a look at the box says once the paste keys have gone out (Windows).
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AfterPaste {
+    /// It changed, or it can't be told: taken as pasted, as it always was.
+    Landed,
+    /// Still exactly what Iris read: Ctrl+A and Ctrl+V once more.
+    SendAgain,
+    /// Still untouched after the second paste, or the clipboard is no longer Iris's to paste:
+    /// the answer stays on the clipboard and the person is told.
+    GaveUp,
+}
+
+/// `untouched`: at the end of the wait the box still had the keyboard and exactly the text
+/// Iris read.
+#[cfg(any(windows, test))]
+fn after_paste(untouched: bool, clipboard_ours: bool, sent_again: bool) -> AfterPaste {
+    if !untouched {
+        AfterPaste::Landed
+    } else if sent_again || !clipboard_ours {
+        AfterPaste::GaveUp
+    } else {
+        AfterPaste::SendAgain
+    }
+}
+
+/// Whether a paste can be seen landing at all: only a whole box (pasting over a selection
+/// twice would write the answer twice), and only when the answer isn't what the box already
+/// holds (a box that looks untouched would say nothing).
+#[cfg(any(windows, test))]
+fn can_see_it_land(whole: bool, read: &str, answer: &str) -> bool {
+    let plain = |t: &str| t.replace("\r\n", "\n").replace('\r', "\n").trim_end().to_string();
+    whole && plain(read) != plain(answer)
+}
+
+/// How long the box is given to show the paste, in looks (250 ms). Notepad shows it within
+/// 20 ms of the keys on a 2-core, 4 GB PC (long and many-line drafts too), and within 85 ms
+/// with one of those two cores kept busy; a box still untouched after this is a paste that
+/// missed. It also keeps the second Ctrl+V clear of Windows' clipboard history, which opens
+/// the clipboard 199 to 223 ms after every change (measured): a paste that met it there
+/// would miss as the first did.
+#[cfg(windows)]
+const FIRST_LOOKS_MS: [u64; 9] = [10, 10, 15, 20, 25, 35, 45, 40, 50];
+/// The same after the second paste, longer (400 ms): nothing more is tried after it, and saying
+/// "copied" over an answer that did land would be worse than a slow "replaced".
+#[cfg(windows)]
+const SECOND_LOOKS_MS: [u64; 10] = [10, 10, 15, 20, 25, 35, 45, 60, 80, 100];
+/// A box that can't be read (an app just back in front settles its focus a moment later) is
+/// looked at this many times in a row, then taken as pasted: an app Iris can never read back
+/// shouldn't wait out every look before it hears "replaced".
+#[cfg(windows)]
+const UNREADABLE_LOOKS: usize = 4;
+
+/// Windows, after the paste keys: watches the box Iris read take the answer, and pastes once
+/// more when it's seen untouched. False when it's still untouched after that.
+#[cfg(windows)]
+fn see_it_land(captured: &Captured, ours: isize) -> bool {
+    use textbridge::PasteLook;
+    let mut sent_again = false;
+    loop {
+        let keys = std::time::Instant::now();
+        let looks: &[u64] = if sent_again { &SECOND_LOOKS_MS } else { &FIRST_LOOKS_MS };
+        let mut seen = PasteLook::Unknown;
+        let mut unreadable = 0;
+        for &ms in looks {
+            std::thread::sleep(Duration::from_millis(ms));
+            seen = textbridge::look_after_paste(captured);
+            match seen {
+                PasteLook::Changed => break,
+                PasteLook::Untouched => unreadable = 0,
+                PasteLook::Unknown => {
+                    unreadable += 1;
+                    if unreadable == UNREADABLE_LOOKS {
+                        break;
+                    }
+                }
+            }
+        }
+        let waited = keys.elapsed().as_millis();
+        let again = if sent_again { " (pasted again)" } else { "" };
+        match after_paste(seen == PasteLook::Untouched, textbridge::clipboard_count() == ours, sent_again) {
+            AfterPaste::Landed => {
+                let saw = if seen == PasteLook::Changed { "changed" } else { "not readable" };
+                news(&format!("paste: box {saw} after {waited} ms{again}"));
+                return true;
+            }
+            AfterPaste::GaveUp => {
+                news(&format!("paste: box untouched after {waited} ms{again}; giving up"));
+                return false;
+            }
+            AfterPaste::SendAgain => {
+                news(&format!("paste: box untouched after {waited} ms; pasting again"));
+                if !textbridge::select_all_and_paste(captured.pid, true) {
+                    news("paste: focus lost before pasting again");
+                    return false;
+                }
+                sent_again = true;
+            }
+        }
+    }
+}
+
 fn start_replace(captured: Captured, text: String, cx: &mut App, then: impl FnOnce(bool, &mut App) + 'static) {
     let pid = captured.pid;
     let whole = captured.scope == Scope::WholeField;
@@ -106,6 +211,13 @@ fn start_replace(captured: Captured, text: String, cx: &mut App, then: impl FnOn
                     textbridge::put_on_clipboard(&text, false);
                     return Err((borrow, true, "paste: focus lost before paste"));
                 }
+                // Windows: a whole box is watched taking the answer, and pasted into once more
+                // when it's seen untouched.
+                #[cfg(windows)]
+                if can_see_it_land(whole, &captured.text, &text) && !see_it_land(&captured, ours) {
+                    textbridge::put_on_clipboard(&text, false);
+                    return Err((borrow, true, "paste: nothing was pasted"));
+                }
                 Ok((borrow, saved, ours))
             })
             .await;
@@ -139,4 +251,40 @@ fn start_replace(captured: Captured, text: String, cx: &mut App, then: impl FnOn
         let _ = cx.update(finish_replace);
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    // Named, not `super::*`: gpui's own `test` macro would shadow `#[test]`.
+    use super::{after_paste, can_see_it_land, AfterPaste};
+
+    #[test]
+    fn a_box_that_changed_or_cannot_be_read_is_taken_as_pasted() {
+        for ours in [true, false] {
+            for again in [true, false] {
+                assert_eq!(after_paste(false, ours, again), AfterPaste::Landed);
+            }
+        }
+    }
+
+    #[test]
+    fn an_untouched_box_is_pasted_into_once_more_and_only_once() {
+        assert_eq!(after_paste(true, true, false), AfterPaste::SendAgain);
+        assert_eq!(after_paste(true, true, true), AfterPaste::GaveUp);
+    }
+
+    #[test]
+    fn nothing_is_pasted_again_from_a_clipboard_that_is_no_longer_ours() {
+        assert_eq!(after_paste(true, false, false), AfterPaste::GaveUp);
+    }
+
+    #[test]
+    fn only_a_whole_box_with_a_different_answer_is_watched() {
+        assert!(can_see_it_land(true, "i shuld go", "I should go"));
+        // A selection pasted over twice would write the answer twice.
+        assert!(!can_see_it_land(false, "i shuld go", "I should go"));
+        // The same text, whatever the line ends: an untouched box would say nothing.
+        assert!(!can_see_it_land(true, "one\ntwo", "one\r\ntwo\n"));
+        assert!(can_see_it_land(true, "one\ntwo", "one\r\ntwo!"));
+    }
 }

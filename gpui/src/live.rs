@@ -250,13 +250,22 @@ fn waiting_tick_duration() -> Duration {
     Duration::from_millis(if use_light_waiting_cadence() { 125 } else { 33 })
 }
 
-/// Bloom-first hold window on initial panel opening (seconds): fast checks finish behind the
-/// breathing bud and bloom straight into the completed inline diff like Mac, never flashing a
-/// 1-token typewriter. Still well under `opening::UNFOLD_ANYWAY` (1.1 s).
+/// Bloom-first hold window on initial panel opening (seconds): an answer about to finish stays
+/// behind the breathing bud this long and blooms straight into the completed inline diff like
+/// Mac, never flashing a 1-token typewriter. Still well under `opening::UNFOLD_ANYWAY` (1.1 s).
 const INITIAL_BLOOM_HOLD_SECS: f64 = 0.80;
 /// Hold window on Tab tone switch when the panel is already open: keeps the calm breathing draft
 /// for short waits so fast tone switches cross-fade straight into the finished answer.
 const TAB_SWITCH_HOLD_SECS: f64 = 0.45;
+/// The first words of an answer with a long way to go show this soon after the ask (seconds):
+/// only an answer that is nearly written (`NEARLY_DONE_BYTES`) waits out the whole hold above.
+/// A fast check (0.3–0.45 s on a four-core PC) is over before this, so it still blooms whole.
+const INITIAL_FIRST_WORDS_SECS: f64 = 0.30;
+/// The same on a Tab tone switch, where the panel is already open.
+const TAB_FIRST_WORDS_SECS: f64 = 0.20;
+/// An answer this close to its draft's length (about ten words) is nearly written: under a second
+/// of writing on the slowest PC, so the finished answer is worth the rest of the hold.
+const NEARLY_DONE_BYTES: usize = 48;
 const CLAUSE_MIN_DELTA_BYTES: usize = 16;
 const PHRASE_MIN_DELTA_BYTES: usize = 36;
 const PHRASE_MIN_INTERVAL_SECS: f64 = 0.16;
@@ -305,13 +314,25 @@ enum RevealAction {
 
 /// Gates streamed partials on Windows so fast checks bloom straight into the finished diff, and
 /// long slow-CPU generations reveal in calm clause/phrase bursts instead of subword trickling.
+///
+/// Every answer is paced from the end of a hold (`shown`, `commit_ready`). On top of that, an
+/// answer with a long way to go shows its first whole words early (`early`,
+/// `INITIAL_FIRST_WORDS_SECS`) instead of sitting out the hold behind the bud; a short answer, or
+/// one nearly written, waits for its finish. The early words never touch the pacing under them,
+/// so the panel shows at least what it would have shown without them at every moment.
 pub(crate) struct RevealGate {
     enabled: bool,
     epoch: u64,
     ask_started_t: f64,
+    /// The draft's length in bytes: about how long the answer will be (0: not known).
+    expected_len: usize,
     latest_raw: String,
     shown: String,
     last_commit_t: f64,
+    /// Words on the panel ahead of `shown`, put there before the hold ended, and when the last
+    /// of them went out. Cleared once `shown` has more to show.
+    early: String,
+    early_t: f64,
     timer_scheduled: bool,
 }
 
@@ -321,19 +342,25 @@ impl RevealGate {
             enabled,
             epoch: 0,
             ask_started_t: 0.0,
+            expected_len: 0,
             latest_raw: String::new(),
             shown: String::new(),
             last_commit_t: 0.0,
+            early: String::new(),
+            early_t: 0.0,
             timer_scheduled: false,
         }
     }
 
-    fn reset(&mut self, t: f64) {
+    fn reset(&mut self, t: f64, expected_len: usize) {
         self.epoch = self.epoch.wrapping_add(1);
         self.ask_started_t = t;
+        self.expected_len = expected_len;
         self.latest_raw.clear();
         self.shown.clear();
         self.last_commit_t = t;
+        self.early.clear();
+        self.early_t = t;
         self.timer_scheduled = false;
     }
 
@@ -343,6 +370,8 @@ impl RevealGate {
         self.epoch = self.epoch.wrapping_add(1);
         self.ask_started_t = t;
         self.last_commit_t = t;
+        self.early.clear();
+        self.early_t = t;
         self.timer_scheduled = false;
         if self.enabled {
             self.shown = text.clone();
@@ -357,6 +386,7 @@ impl RevealGate {
         self.epoch = self.epoch.wrapping_add(1);
         self.latest_raw.clear();
         self.shown.clear();
+        self.early.clear();
         self.timer_scheduled = false;
     }
 
@@ -372,6 +402,7 @@ impl RevealGate {
         // Full-document EditFix patch (`kind == "patch"`): commit immediately without holding or
         // scanning 5,000+ chars from byte 0 for clause boundaries.
         if is_patch {
+            self.early.clear();
             if raw == self.shown {
                 self.latest_raw = raw;
                 return RevealAction::NoChange;
@@ -383,27 +414,92 @@ impl RevealGate {
             return RevealAction::Update(self.shown.clone());
         }
         self.latest_raw = raw;
-        let hold = if already_bloomed { TAB_SWITCH_HOLD_SECS } else { INITIAL_BLOOM_HOLD_SECS };
-        let hold_until = self.ask_started_t + hold;
-        if self.shown.is_empty() && t < hold_until {
-            return RevealAction::HoldUntil(hold_until);
+        let (_, whole) = self.hold_window(already_bloomed);
+        if self.shown.is_empty() && t < whole {
+            return self.before_hold_ends(t, already_bloomed);
         }
         match self.commit_ready(t, false) {
-            Some(text) => RevealAction::Update(text),
+            Some(text) => self.surface(text),
+            // A slow PC's first piece lands after the hold with its word still being written:
+            // there is nothing left to wait for, so it shows as it is. It doesn't count as
+            // shown, so the words after it keep their pace.
+            None if self.shown.is_empty() && self.latest_raw.len() > self.early.len() => {
+                RevealAction::Update(self.latest_raw.clone())
+            }
             None => RevealAction::NoChange,
         }
     }
 
-    fn flush_hold(&mut self, t: f64, already_bloomed: bool) -> Option<String> {
+    /// The hold is still on and nothing is shown: wait, or show the first words early.
+    fn before_hold_ends(&mut self, t: f64, already_bloomed: bool) -> RevealAction {
+        let (first_words, whole) = self.hold_window(already_bloomed);
+        if t + 1e-4 < first_words {
+            return RevealAction::HoldUntil(first_words);
+        }
+        if self.nearly_done() {
+            return RevealAction::HoldUntil(whole);
+        }
+        // A long way to go: whole words only, at the pace words keep after the hold. With no
+        // whole word yet the next partial shows one, and the end of the hold shows what there is.
+        std::mem::swap(&mut self.shown, &mut self.early);
+        std::mem::swap(&mut self.last_commit_t, &mut self.early_t);
+        let words = self.commit_ready(t, false);
+        std::mem::swap(&mut self.shown, &mut self.early);
+        std::mem::swap(&mut self.last_commit_t, &mut self.early_t);
+        match words {
+            Some(text) => RevealAction::Update(text),
+            None => RevealAction::HoldUntil(whole),
+        }
+    }
+
+    /// The pacing has `text` to show: put it on the panel unless the early words already say more.
+    fn surface(&mut self, text: String) -> RevealAction {
+        if self.early.starts_with(&text) {
+            if self.early.len() == text.len() {
+                self.early.clear();
+            }
+            return RevealAction::NoChange;
+        }
+        self.early.clear();
+        RevealAction::Update(text)
+    }
+
+    /// First words went out early, so the end of the hold (`flush_hold`) is still owed: when.
+    fn catch_up_at(&self, already_bloomed: bool) -> Option<f64> {
+        (self.enabled && self.shown.is_empty() && !self.early.is_empty()).then(|| self.hold_window(already_bloomed).1)
+    }
+
+    /// When the first words may show, and when the hold ends whatever the answer is doing.
+    fn hold_window(&self, already_bloomed: bool) -> (f64, f64) {
+        let (first_words, whole) = if already_bloomed {
+            (TAB_FIRST_WORDS_SECS, TAB_SWITCH_HOLD_SECS)
+        } else {
+            (INITIAL_FIRST_WORDS_SECS, INITIAL_BLOOM_HOLD_SECS)
+        };
+        (self.ask_started_t + first_words, self.ask_started_t + whole)
+    }
+
+    /// The answer so far is within a few words of its draft's length (or past it): the finish
+    /// is moments away. With no draft length to go by, every answer counts as nearly done and
+    /// waits out the whole hold.
+    fn nearly_done(&self) -> bool {
+        self.latest_raw.len() + NEARLY_DONE_BYTES >= self.expected_len
+    }
+
+    /// The hold's timer fired at `t`: show the first words, or say when to look again.
+    fn flush_hold(&mut self, t: f64, already_bloomed: bool) -> RevealAction {
         self.timer_scheduled = false;
         if !self.enabled || self.latest_raw.is_empty() || !self.shown.is_empty() {
-            return None;
+            return RevealAction::NoChange;
         }
-        let hold = if already_bloomed { TAB_SWITCH_HOLD_SECS } else { INITIAL_BLOOM_HOLD_SECS };
-        if t + 1e-4 < self.ask_started_t + hold {
-            return None;
+        let (_, whole) = self.hold_window(already_bloomed);
+        if t + 1e-4 < whole {
+            return self.before_hold_ends(t, already_bloomed);
         }
-        self.commit_ready(t, true)
+        match self.commit_ready(t, true) {
+            Some(text) => self.surface(text),
+            None => RevealAction::NoChange,
+        }
     }
 
     fn commit_ready(&mut self, t: f64, force_first: bool) -> Option<String> {
@@ -1077,7 +1173,7 @@ impl OpeningView {
         self.partial_flush_scheduled = false;
         self.panel.streaming_patch = is_patch;
         if partial.is_empty() {
-            self.reveal.reset(now);
+            self.reveal.reset(now, self.panel.original.len());
             self.panel.phase = if ready_for_chosen { Phase::Generating(String::new()) } else { Phase::Preparing };
             if matches!(self.panel.phase, Phase::Preparing) {
                 self.read_immediately();
@@ -1089,6 +1185,46 @@ impl OpeningView {
             }
             self.panel.phase = Phase::Generating(partial);
         }
+    }
+
+    /// Looks again at the held first words at `until` (`RevealGate::flush_hold`): shows them, or
+    /// waits for the end of the hold when the answer is nearly written. One timer at a time; a new
+    /// ask (`reveal.epoch`) leaves an old one with nothing to do.
+    fn arm_reveal_timer(&mut self, until: f64, cx: &mut Context<Self>) {
+        if self.reveal.timer_scheduled {
+            return;
+        }
+        self.reveal.timer_scheduled = true;
+        let expected_epoch = self.reveal.epoch;
+        let wait = Duration::from_secs_f64((until - self.t()).max(0.01));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.reveal.epoch != expected_epoch
+                    || !matches!(v.panel.phase, Phase::Generating(_) | Phase::Preparing)
+                {
+                    return;
+                }
+                let t_now = v.t();
+                let bloomed = v.bloomed.is_some();
+                match v.reveal.flush_hold(t_now, bloomed) {
+                    RevealAction::Update(text) => {
+                        if v.bloomed.is_none() {
+                            v.read_now();
+                        }
+                        v.panel.streaming_patch = false;
+                        v.panel.phase = Phase::Generating(text);
+                        cx.notify();
+                        if let Some(at) = v.reveal.catch_up_at(bloomed) {
+                            v.arm_reveal_timer(at, cx);
+                        }
+                    }
+                    RevealAction::HoldUntil(again) => v.arm_reveal_timer(again, cx),
+                    RevealAction::NoChange => {}
+                }
+            });
+        })
+        .detach();
     }
 
     /// Builds the unified brain-event callback for `token` + `mode` (foreground, parked in
@@ -1180,32 +1316,7 @@ impl OpeningView {
                     match v.reveal.on_partial(p, now, already_bloomed, is_patch) {
                         RevealAction::HoldUntil(until) => {
                             notify = false;
-                            if !v.reveal.timer_scheduled {
-                                v.reveal.timer_scheduled = true;
-                                let expected_epoch = v.reveal.epoch;
-                                let wait = Duration::from_secs_f64((until - now).max(0.01));
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor().timer(wait).await;
-                                    let _ = this.update(cx, |v, cx| {
-                                        if v.reveal.epoch != expected_epoch
-                                            || !matches!(v.panel.phase, Phase::Generating(_) | Phase::Preparing)
-                                        {
-                                            return;
-                                        }
-                                        let t_now = v.t();
-                                        let bloomed = v.bloomed.is_some();
-                                        if let Some(text) = v.reveal.flush_hold(t_now, bloomed) {
-                                            if v.bloomed.is_none() {
-                                                v.read_now();
-                                            }
-                                            v.panel.streaming_patch = false;
-                                            v.panel.phase = Phase::Generating(text);
-                                            cx.notify();
-                                        }
-                                    });
-                                })
-                                .detach();
-                            }
+                            v.arm_reveal_timer(until, cx);
                         }
                         RevealAction::Update(text) => {
                             let was_readable = v.readable.is_some();
@@ -1216,6 +1327,9 @@ impl OpeningView {
                             }
                             v.panel.streaming_patch = is_patch;
                             v.panel.phase = Phase::Generating(text);
+                            if let Some(at) = v.reveal.catch_up_at(already_bloomed) {
+                                v.arm_reveal_timer(at, cx);
+                            }
                             let folded = v.went.is_none() && opening::unroll(now, &v.script()).0 <= 0.0;
                             if folded {
                                 // Panel is still folded: only notify once when `readable` first
@@ -1383,7 +1497,7 @@ impl OpeningView {
             self.cancel_in_flight();
         }
 
-        self.reveal.reset(self.t());
+        self.reveal.reset(self.t(), self.panel.original.len());
         self.last_partial_notify = None;
         self.partial_flush_scheduled = false;
         self.panel.streaming_patch = false;
@@ -1880,8 +1994,8 @@ fn put_on_clipboard(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::{
-        AnswerMemo, INITIAL_BLOOM_HOLD_SECS, MEMO_LIMIT, MEMO_LIMIT_LIGHT, RevealAction, RevealGate,
-        TAB_SWITCH_HOLD_SECS, ToneSwitchDecision, memo_key, memo_limit, next_prefetch_target,
+        AnswerMemo, INITIAL_BLOOM_HOLD_SECS, INITIAL_FIRST_WORDS_SECS, MEMO_LIMIT, MEMO_LIMIT_LIGHT, NEARLY_DONE_BYTES,
+        RevealAction, RevealGate, TAB_FIRST_WORDS_SECS, TAB_SWITCH_HOLD_SECS, ToneSwitchDecision, memo_key, memo_limit, next_prefetch_target,
         plan_tone_switch,
     };
     use crate::brain::Mode;
@@ -1890,21 +2004,23 @@ mod tests {
     #[test]
     fn reveal_gate_disabled_passes_every_partial_immediately() {
         let mut gate = RevealGate::new(false);
-        gate.reset(0.0);
+        gate.reset(0.0, 400);
         assert_eq!(gate.on_partial("Hey".into(), 0.05, false, false), RevealAction::Update("Hey".into()));
         assert_eq!(gate.on_partial("Hey,".into(), 0.07, false, false), RevealAction::Update("Hey,".into()));
     }
 
     #[test]
-    fn reveal_gate_holds_behind_bud_then_flushes_clean_clause() {
+    fn reveal_gate_holds_a_nearly_written_answer_behind_bud_then_flushes_clean_clause() {
         let mut gate = RevealGate::new(true);
-        gate.reset(0.10);
-        // Inside the initial 0.80 s bloom hold: never snaps panel open on token #1.
+        // A draft about as long as its answer: nearly written from the first words on.
+        gate.reset(0.10, 67);
+        // Before the first words may show: never snaps the panel open on token #1.
         assert_eq!(
             gate.on_partial("Hey".into(), 0.25, false, false),
-            RevealAction::HoldUntil(0.10 + INITIAL_BLOOM_HOLD_SECS)
+            RevealAction::HoldUntil(0.10 + INITIAL_FIRST_WORDS_SECS)
         );
-        assert_eq!(gate.flush_hold(0.50, false), None);
+        // The timer fires: the finish is moments away, so the bud keeps the rest of the hold.
+        assert_eq!(gate.flush_hold(0.50, false), RevealAction::HoldUntil(0.10 + INITIAL_BLOOM_HOLD_SECS));
         // More tokens arrive while still inside hold.
         assert_eq!(
             gate.on_partial("Hey, I checked the PR and it looks good. Just one".into(), 0.70, false, false),
@@ -1913,7 +2029,7 @@ mod tests {
         // When the hold window elapses, flush commits up to the clean sentence boundary (never mid-clause).
         assert_eq!(
             gate.flush_hold(0.95, false),
-            Some("Hey, I checked the PR and it looks good.".into())
+            RevealAction::Update("Hey, I checked the PR and it looks good.".into())
         );
         // A tiny subword trickle afterward doesn't spam repaints.
         assert_eq!(
@@ -1928,23 +2044,280 @@ mod tests {
     }
 
     #[test]
+    fn reveal_gate_shows_a_long_answers_first_words_early() {
+        // A 600-byte draft on a slow PC: the answer has a long way to go, so its first whole
+        // words show at 0.30 s instead of sitting out the 0.80 s hold.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        assert_eq!(
+            gate.on_partial("Hey, I che".into(), 0.22, false, false),
+            RevealAction::HoldUntil(INITIAL_FIRST_WORDS_SECS)
+        );
+        assert_eq!(gate.flush_hold(0.30, false), RevealAction::Update("Hey, I".into()));
+        // Words went out early, so the end of the hold is still owed a look.
+        assert_eq!(gate.catch_up_at(false), Some(INITIAL_BLOOM_HOLD_SECS));
+        // Between words the pace is calm: a few more letters don't repaint.
+        assert_eq!(
+            gate.on_partial("Hey, I checked the PR and".into(), 0.50, false, false),
+            RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS)
+        );
+        assert_eq!(gate.flush_hold(0.60, false), RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS));
+        // At the end of the hold the panel shows what an answer held all along would show there,
+        // never less for having started early.
+        assert_eq!(
+            gate.on_partial("Hey, I checked the PR and it looks fi".into(), 0.62, false, false),
+            RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS)
+        );
+        assert_eq!(gate.flush_hold(0.80, false), RevealAction::Update("Hey, I checked the PR and it looks".into()));
+        let mut held = RevealGate::new(true);
+        held.reset(0.0, 0);
+        let _ = held.on_partial("Hey, I checked the PR and it looks fi".into(), 0.78, false, false);
+        assert_eq!(held.flush_hold(0.80, false), RevealAction::Update("Hey, I checked the PR and it looks".into()));
+        // Once caught up, a stale timer has nothing to do.
+        assert_eq!(gate.catch_up_at(false), None);
+        assert_eq!(gate.flush_hold(0.90, false), RevealAction::NoChange);
+
+        // No whole word by 0.30 s: wait, and the next partial with one shows it at once.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        assert_eq!(gate.on_partial("Unfortun".into(), 0.28, false, false), RevealAction::HoldUntil(INITIAL_FIRST_WORDS_SECS));
+        assert_eq!(gate.flush_hold(0.30, false), RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS));
+        assert_eq!(
+            gate.on_partial("Unfortunately the".into(), 0.41, false, false),
+            RevealAction::Update("Unfortunately".into())
+        );
+
+        // A first partial that only arrives after 0.30 s (a slow read of the draft) shows at once.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        assert_eq!(gate.on_partial("Hey, I che".into(), 0.55, false, false), RevealAction::Update("Hey, I".into()));
+        // The catch-up never takes words back: with nothing new to show it leaves the panel alone,
+        // and the next words are paced from the end of the hold, as a whole hold's would be.
+        assert_eq!(gate.flush_hold(0.80, false), RevealAction::NoChange);
+        assert_eq!(gate.on_partial("Hey, I checked the".into(), 0.95, false, false), RevealAction::NoChange);
+        assert_eq!(gate.on_partial("Hey, I checked the".into(), 1.16, false, false), RevealAction::Update("Hey, I checked".into()));
+
+        // The first piece arrives after 0.30 s and is a word still being written ("Hi", no space
+        // yet): the end of the hold still shows it, exactly when the whole hold used to.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        assert_eq!(
+            gate.on_partial("Unfortun".into(), 0.55, false, false),
+            RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS)
+        );
+        assert_eq!(gate.flush_hold(0.80, false), RevealAction::Update("Unfortun".into()));
+        // ...and a word that completes before then shows at once.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        let _ = gate.on_partial("Hi".into(), 0.55, false, false);
+        assert_eq!(gate.on_partial("Hi team".into(), 0.66, false, false), RevealAction::Update("Hi".into()));
+        assert_eq!(gate.catch_up_at(false), Some(INITIAL_BLOOM_HOLD_SECS));
+
+        // First words at or after the end of the hold owe no catch-up.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        assert_eq!(gate.on_partial("Hey, I che".into(), 0.90, false, false), RevealAction::Update("Hey, I".into()));
+        assert_eq!(gate.catch_up_at(false), None);
+
+        // A slow PC's first piece lands after the hold with its word still being written: it
+        // shows at once instead of waiting a token more, for a long draft and a short one alike.
+        for draft in [600, 20] {
+            let mut gate = RevealGate::new(true);
+            gate.reset(0.0, draft);
+            assert_eq!(gate.on_partial("Hi".into(), 0.95, false, false), RevealAction::Update("Hi".into()));
+            assert_eq!(gate.catch_up_at(false), None);
+            assert_eq!(gate.on_partial("Hi team, I".into(), 1.05, false, false), RevealAction::Update("Hi team,".into()));
+        }
+
+        // A timer that fires a hair early looks again instead of dropping the words.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        let _ = gate.on_partial("Hey, I che".into(), 0.10, false, false);
+        assert_eq!(gate.flush_hold(0.20, false), RevealAction::HoldUntil(INITIAL_FIRST_WORDS_SECS));
+
+        // The stream never gets to a word boundary: the end of the hold shows what there is.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 600);
+        let _ = gate.on_partial("Unfortun".into(), 0.28, false, false);
+        assert_eq!(gate.flush_hold(0.80, false), RevealAction::Update("Unfortun".into()));
+    }
+
+    /// Plays a stream through the gate as the panel does (partials, and the timers the gate asks
+    /// for), and returns what the panel shows after each event, with the time.
+    fn play_reveal(expected_len: usize, stream: &[(f64, &str)]) -> (Vec<(f64, String)>, RevealGate) {
+        fn fire(gate: &mut RevealGate, timer: &mut Option<f64>, before: f64, showing: &mut String, out: &mut Vec<(f64, String)>) {
+            while let Some(at) = *timer {
+                if at > before {
+                    break;
+                }
+                *timer = None;
+                match gate.flush_hold(at, false) {
+                    RevealAction::Update(text) => {
+                        *showing = text;
+                        *timer = gate.catch_up_at(false);
+                    }
+                    RevealAction::HoldUntil(again) => *timer = Some(again),
+                    RevealAction::NoChange => {}
+                }
+                out.push((at, showing.clone()));
+            }
+        }
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, expected_len);
+        let (mut timer, mut showing, mut out) = (None, String::new(), Vec::new());
+        for &(t, raw) in stream {
+            fire(&mut gate, &mut timer, t, &mut showing, &mut out);
+            match gate.on_partial(raw.into(), t, false, false) {
+                RevealAction::Update(text) => {
+                    showing = text;
+                    if let Some(at) = gate.catch_up_at(false) {
+                        timer.get_or_insert(at);
+                    }
+                }
+                RevealAction::HoldUntil(until) => {
+                    timer.get_or_insert(until);
+                }
+                RevealAction::NoChange => {}
+            }
+            out.push((t, showing.clone()));
+        }
+        fire(&mut gate, &mut timer, f64::MAX, &mut showing, &mut out);
+        (out, gate)
+    }
+
+    /// The panel with early words is never behind the panel without them (every answer sitting
+    /// out the whole hold, as a draft of unknown length still does: its `shown` is that panel),
+    /// and once the hold is over the two gates are in step, pace included.
+    fn assert_never_behind_the_whole_hold(name: &str, stream: &[(f64, &str)]) {
+        let (early, early_gate) = play_reveal(600, stream);
+        let (_, held_gate) = play_reveal(0, stream);
+        for (t, showing) in &early {
+            // The held panel at this moment: replay it up to here.
+            let mut held = RevealGate::new(true);
+            held.reset(0.0, 0);
+            let mut timer: Option<f64> = None;
+            for &(at, raw) in stream.iter().filter(|(at, _)| at <= t) {
+                if let Some(due) = timer.filter(|due| *due <= at) {
+                    let _ = held.flush_hold(due, false);
+                    timer = None;
+                }
+                if let RevealAction::HoldUntil(until) = held.on_partial(raw.into(), at, false, false) {
+                    timer.get_or_insert(until);
+                }
+            }
+            if let Some(due) = timer.filter(|due| due <= t) {
+                let _ = held.flush_hold(due, false);
+            }
+            assert!(
+                showing.len() >= held.shown.len() && showing.starts_with(&held.shown),
+                "{name} at {t}: early shows {showing:?}, the whole hold shows {:?}",
+                held.shown
+            );
+        }
+        assert_eq!(early_gate.shown, held_gate.shown, "{name}: in step at the end");
+        assert_eq!(early_gate.last_commit_t, held_gate.last_commit_t, "{name}: same pace at the end");
+        for pair in early.windows(2) {
+            assert!(pair[1].1.starts_with(&pair[0].1), "{name}: words are never taken back: {pair:?}");
+        }
+    }
+
+    #[test]
+    fn reveal_gate_showing_early_never_shows_less_than_the_whole_hold() {
+        const FULL: &str = "Hi team, I have checked PR 40 and it looks fine, but we should wait for tomorrow.";
+        // A slow PC, as traced in the 2-core Windows VM: the first piece lands after the hold.
+        let slow = [(1.009, 2), (1.100, 8), (1.222, 23), (1.437, 26), (1.699, 48), (1.960, 81)];
+        // A quicker one: the first pieces land inside the hold, some mid-word.
+        let quick = [(0.22, 2), (0.34, 8), (0.41, 12), (0.52, 23), (0.63, 26), (0.74, 37), (0.86, 48), (1.02, 60), (1.20, 81)];
+        // The stream stalls on a part-word across the end of the hold.
+        let stall = [(0.55, 1), (0.70, 2), (1.30, 12), (1.70, 48), (2.10, 81)];
+        for (name, pieces) in [("slow", &slow[..]), ("quick", &quick[..]), ("stall", &stall[..])] {
+            let stream: Vec<(f64, &str)> = pieces.iter().map(|&(t, len)| (t, &FULL[..len])).collect();
+            assert_never_behind_the_whole_hold(name, &stream);
+            let (early, _) = play_reveal(600, &stream);
+            assert_eq!(early.last().map(|(_, s)| s.as_str()), Some(FULL), "{name}: the whole answer shows");
+        }
+        // The slow PC's panel opens on the first piece, a token before the whole hold's would,
+        // and the words after it land when they always did.
+        let stream: Vec<(f64, &str)> = slow.iter().map(|&(t, len)| (t, &FULL[..len])).collect();
+        let (early, _) = play_reveal(600, &stream);
+        assert_eq!(early[0], (1.009, "Hi".to_string()));
+        assert_eq!(early[4], (1.699, FULL[..42].to_string()));
+        // The quick one shows words while the whole hold shows none.
+        let stream: Vec<(f64, &str)> = quick.iter().map(|&(t, len)| (t, &FULL[..len])).collect();
+        let (early, _) = play_reveal(600, &stream);
+        assert_eq!(early.iter().find(|(_, s)| !s.is_empty()).map(|(t, s)| (*t, s.as_str())), Some((0.34, "Hi")));
+
+        // And for streams nobody thought of: pieces of any size at any pace, from any start.
+        const LONG: &str = "Hi team, I have checked PR 40 and it looks fine, but we should wait for tomorrow. \
+            The release branch is still frozen; nobody from QA has signed off yet. Can you ping me when it is done? \
+            Thanks, and sorry for the delay - it was a long week.";
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        for round in 0..400 {
+            let (mut t, mut len, mut stream) = (0.02 + next(120) as f64 / 100.0, 0usize, Vec::new());
+            let (most, pause) = (1 + next(18) as usize, 2 + next(30));
+            while len < LONG.len() {
+                len = (len + 1 + next(most as u64) as usize).min(LONG.len());
+                stream.push((t, &LONG[..len]));
+                t += (1 + next(pause)) as f64 / 100.0;
+            }
+            assert_never_behind_the_whole_hold(&format!("round {round}"), &stream);
+        }
+    }
+
+    #[test]
+    fn reveal_gate_short_or_unknown_drafts_wait_for_the_finished_answer() {
+        // "hi hello listem nice": four words are written in moments, so the finished fix blooms
+        // whole instead of typing itself in.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 20);
+        assert_eq!(gate.on_partial("hi".into(), 0.35, false, false), RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS));
+        assert_eq!(gate.flush_hold(0.30, false), RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS));
+        // A long answer in its last few words waits the same way.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 100);
+        assert_eq!(
+            gate.on_partial("x".repeat(100 - NEARLY_DONE_BYTES), 0.40, false, false),
+            RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS)
+        );
+        // With no draft length to go by, the whole hold stands.
+        let mut gate = RevealGate::new(true);
+        gate.reset(0.0, 0);
+        assert_eq!(
+            gate.on_partial("Hey, I checked".into(), 0.40, false, false),
+            RevealAction::HoldUntil(INITIAL_BLOOM_HOLD_SECS)
+        );
+    }
+
+    #[test]
     fn reveal_gate_tab_switch_hold_and_unicode_word_boundaries() {
         let mut gate = RevealGate::new(true);
-        gate.reset(2.0);
-        // Tab switch uses shorter 0.45 s hold.
+        let hindi = "नमस्ते दुनिया, यह परीक्षण है। आगे का भाग";
+        gate.reset(2.0, hindi.len());
+        // Tab switch uses the shorter holds: 0.20 s to the first words, 0.45 s in all.
         assert_eq!(
-            gate.on_partial("नमस्ते दुनिया, यह परीक्षण है। आगे का भाग".into(), 2.20, true, false),
-            RevealAction::HoldUntil(2.0 + TAB_SWITCH_HOLD_SECS)
+            gate.on_partial(hindi.into(), 2.10, true, false),
+            RevealAction::HoldUntil(2.0 + TAB_FIRST_WORDS_SECS)
         );
+        assert_eq!(gate.flush_hold(2.20, true), RevealAction::HoldUntil(2.0 + TAB_SWITCH_HOLD_SECS));
         // UTF-8 Devanagari danda (।) commits safely on a char boundary without panicking.
-        let flushed = gate.flush_hold(2.50, true).unwrap();
-        assert_eq!(flushed, "नमस्ते दुनिया, यह परीक्षण है।");
+        assert_eq!(gate.flush_hold(2.50, true), RevealAction::Update("नमस्ते दुनिया, यह परीक्षण है।".into()));
+        // A long tone rewrite shows its first words 0.20 s after the Tab.
+        let mut gate = RevealGate::new(true);
+        gate.reset(2.0, 600);
+        let _ = gate.on_partial("Hi team, quick".into(), 2.15, true, false);
+        assert_eq!(gate.flush_hold(2.20, true), RevealAction::Update("Hi team,".into()));
     }
 
     #[test]
     fn reveal_gate_hybrid_edit_full_doc_patch_commits_immediately_without_hold_or_rescan() {
         let mut gate = RevealGate::new(true);
-        gate.reset(0.0);
+        gate.reset(0.0, 97);
         let patched1 = "First sentence has no errors at all. Second sentence has a typo here. Third sentence is fine too.";
         let patched2 = "First sentence has no errors at all. Second sentence has a typo here. Third sentence is great too.";
         // Even inside the initial hold window (t = 0.15 < 0.80), `is_patch = true` commits immediately.

@@ -20,6 +20,7 @@ mod keycap;
 mod keys;
 mod words;
 mod icons;
+mod language;
 mod learn_words;
 mod letters;
 mod live;

@@ -12,6 +12,15 @@ date: <YYYY-MM-DD>
 - <a small thing, also in this version>
 -->
 
+# 0.9.14 · English stays English
+date: 2026-12-13
+
+## English messages stay in English on Windows
+A message with a greeting and a typo, like "hi hello listem nice", is fixed as English instead of being treated as Hindi and translated.
+
+- On Windows, the first words of a longer answer show a little sooner, while a short fix still arrives whole.
+- On Windows, Replace makes sure your text really changed and pastes once more if it didn't; if it still can't, it says the answer is copied so you can paste it yourself.
+
 # 0.9.13 · Long drafts, short waits
 date: 2026-12-12
 

@@ -691,14 +691,42 @@ fn range_rect(range: &IUIAutomationTextRange) -> Option<RECT> {
 /// window first (<0.01 ms), checks focus directly on `expected_el` (zero DOM `FindFirst` walk!),
 /// and reads text only (skipping `BoundingRectangle`, `IsPassword`, `IsReadOnly`, and `GetCaretRange`).
 pub fn still_holds(c: &Captured) -> bool {
-    let Some(expected_el) = c.element.clone() else { return false };
+    holds(c, false) == Some(true)
+}
+
+/// What a look at the box shows after Ctrl+A and Ctrl+V over all of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PasteLook {
+    /// It has the keyboard and holds exactly what Iris read: the paste did nothing (the app
+    /// found the clipboard open in another program when it went to read it, and doesn't try
+    /// a second time).
+    Untouched,
+    /// It holds something else now.
+    Changed,
+    /// It can't be told: no element, the keyboard elsewhere, no text to read.
+    Unknown,
+}
+
+/// The whole box is read, never the selection: Ctrl+A has selected everything by now.
+pub fn look_after_paste(c: &Captured) -> PasteLook {
+    match holds(c, true) {
+        Some(true) => PasteLook::Untouched,
+        Some(false) => PasteLook::Changed,
+        None => PasteLook::Unknown,
+    }
+}
+
+/// Whether the box Iris read has the keyboard and holds the same text; `None` when it doesn't
+/// have the keyboard or has no text to read.
+fn holds(c: &Captured, whole_box: bool) -> Option<bool> {
+    let expected_el = c.element.clone()?;
     let fg = unsafe { GetForegroundWindow() };
     let root = unsafe { GetAncestor(fg, GA_ROOT) };
     if c.window != 0 && root.0 as isize != c.window && fg.0 as isize != c.window {
-        return false;
+        return None;
     }
     if !has_keyboard(c.pid) {
-        return false;
+        return None;
     }
     let expected_text = c.text.clone();
     on_uia(move |ua, _| unsafe {
@@ -712,11 +740,12 @@ pub fn still_holds(c: &Captured) -> bool {
             Err(_) => false,
         };
         if !focused_match {
-            return false;
+            return None;
         }
         let mut text: Option<String> = None;
         if let Ok(tp) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
-            if let Ok(sel) = tp.GetSelection()
+            if !whole_box
+                && let Ok(sel) = tp.GetSelection()
                 && sel.Length().unwrap_or(0) > 0
                 && let Ok(range) = sel.GetElement(0)
                 && let Some(t) = bstr(range.GetText(-1)).filter(|t| !t.is_empty())
@@ -734,10 +763,10 @@ pub fn still_holds(c: &Captured) -> bool {
         {
             text = bstr(vp.CurrentValue());
         }
-        let normalized = text.map(|t| t.replace("\r\n", "\n").replace('\r', "\n"));
-        normalized.as_deref() == Some(expected_text.as_str())
+        let normalized = text.map(|t| t.replace("\r\n", "\n").replace('\r', "\n"))?;
+        Some(normalized == expected_text)
     })
-    .unwrap_or(false)
+    .flatten()
 }
 
 /// What the box holds now.
