@@ -27,8 +27,8 @@ pub const WIDTH: f32 = 286.0;
 pub const MIN_WIDTH: f32 = 220.0;
 pub const MAX_WIDTH: f32 = 360.0;
 const TAIL: f32 = 11.0;
-const BAND_H: f32 = 76.0;
-const GARDEN_SCALE: f32 = 0.56;
+pub(crate) const BAND_H: f32 = 76.0;
+pub(crate) const GARDEN_SCALE: f32 = 0.56;
 const PAPER_OPACITY: f32 = 0.9;
 const MAX_DETAIL_LINES: usize = 3;
 
@@ -296,7 +296,7 @@ fn single_line_clean(s: &str) -> Cow<'_, str> {
     Cow::Owned(trimmed.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-fn sanitize_progress(f: f64) -> f64 {
+pub(crate) fn sanitize_progress(f: f64) -> f64 {
     if f.is_finite() { f.clamp(0.0, 1.0) } else { 0.0 }
 }
 
@@ -610,12 +610,9 @@ pub fn slip_live_with(s: &Slip, t: f64, acts: Option<&Acts>, tail: Tail, scale: 
     };
     let mut body = div().flex().flex_col().w(z(w)).pt(z(pt)).pb(z(pb));
     if let Some(page) = &s.page {
-        let head = crate::page::header(scale);
-        let head = match acts {
-            Some(a) => div().id("back").role(Role::Button).aria_label("Back").on_click((a.press)("back")).child(head).into_any_element(),
-            None => head.into_any_element(),
-        };
-        body = body.child(head).child(rule()).child(crate::page::view_live_w(page, acts.map(|a| a.press), w, scale));
+        let press = acts.map(|a| a.press);
+        let head = crate::page::header_live(press, scale);
+        body = body.child(head).child(rule()).child(crate::page::view_live_w(page, press, w, t, scale));
         return paper(body, w, tail, scale);
     }
     let visible_groups: Vec<Vec<&Command>> = s

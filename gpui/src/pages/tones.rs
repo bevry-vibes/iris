@@ -1,7 +1,7 @@
 //! Settings › Tones (`TonesPage` in SettingsView.swift): the tone table, adding a tone, and
 //! the style rules every tone follows.
 
-use gpui::{Div, IntoElement, ParentElement, Styled, div};
+use gpui::{Div, InteractiveElement, IntoElement, ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div};
 
 use crate::controls::{self as c, Button};
 use crate::interact::act;
@@ -17,9 +17,18 @@ fn cell(w: f32) -> Div {
     div().flex_none().w(z(w))
 }
 
-/// A line of caption cut short with an ellipsis where it runs out of room.
-fn cut_short(s: &str, w: f32, a: f32) -> Div {
-    faded(styled(caption(), hue::I10).w(z(w)).truncate().child(s.to_string()), a)
+/// A line of caption cut short with an ellipsis where it runs out of room. VoiceOver reads the
+/// whole rule, and when the line is cut, pointing at it shows the whole rule on warm paper (as a
+/// tone tab cut short in the panel does).
+fn cut_short(id: &str, s: &str, w: f32, a: f32) -> Stateful<Div> {
+    let line = faded(styled(caption(), hue::I10).w(z(w)).truncate().child(s.to_string()), a);
+    let el = div().id(SharedString::from(format!("rule-{id}"))).role(Role::Label).aria_label(s.to_string()).child(line);
+    if crate::page::wrap_text(s, caption(), w, Some(1)).1 {
+        let full = s.to_string();
+        el.tooltip(move |_, cx| crate::parts::tooltip_view(full.clone(), cx))
+    } else {
+        el
+    }
 }
 
 /// The page's sections, `w` points wide.
@@ -35,7 +44,7 @@ pub fn content(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
     let fix = row().gap(z(12.0)).items_center()
         .child(cell(28.0).child(t("1", caption(), hue::I10)))
         .child(cell(118.0).child(ink_label_faded("Fix", 12.0, 1.0, s)))
-        .child(cut_short("Corrects mistakes, keeps your words", words_w, 1.0))
+        .child(cut_short("fix", "Corrects mistakes, keeps your words", words_w, 1.0))
         .child(grow())
         .child(cell(72.0))
         // Fix is always in the panel: its box can't be unticked.
@@ -66,7 +75,7 @@ pub fn content(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
         let r = row().gap(z(12.0)).items_center()
             .child(cell(28.0).child(faded(t(key_text, caption(), hue::I10), a)))
             .child(cell(118.0).child(ink_label_faded(&label, 12.0, a, s)))
-            .child(cut_short(&tone.instruction, words_w, a))
+            .child(cut_short(&id, &tone.instruction, words_w, a))
             .child(grow())
             .child(cell(72.0).child(tools))
             .child(cell(34.0).child(c::checkbox(shown, a, &format!("Show {label}"), s, Some(flip))));

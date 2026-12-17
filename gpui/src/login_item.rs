@@ -201,19 +201,25 @@ pub fn set(on: bool) {
     let result: Result<(), String> = Err("not on this system".into());
     let st = status();
     let problem = match result {
-        Ok(()) if on && st == Status::RequiresApproval => Some("Approve Iris in System Settings → General → Login Items.".to_string()),
+        Ok(()) if on && st == Status::RequiresApproval => Some("Approve Iris in System Settings → General → Login Items.".to_string()),
         Ok(()) => None,
         Err(e) => {
             eprintln!("login item: {e}");
-            Some(if crate::keys::is_mac() {
-                "macOS didn't let Iris open at login. Add it in System Settings → General → Login Items."
-            } else {
-                "Windows didn't let Iris open at login. Turn it on in Windows Settings → Apps → Startup."
-            }.to_string())
+            Some(refused().to_string())
         }
     };
     KNOWN.set(Some(st == Status::Enabled));
     PROBLEM.with(|p| *p.borrow_mut() = if st == Status::Enabled { None } else { problem });
+}
+
+/// What Settings says when the system refuses to open Iris at login. The arrows are held to the
+/// word before them, so a line never starts with one.
+pub fn refused() -> &'static str {
+    if crate::keys::is_mac() {
+        "macOS didn't let Iris open at login. Add it in System Settings → General → Login Items."
+    } else {
+        "Windows didn't let Iris open at login. Turn it on in Windows Settings → Apps → Startup."
+    }
 }
 
 pub fn problem() -> Option<String> {

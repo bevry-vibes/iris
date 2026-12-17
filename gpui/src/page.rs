@@ -73,22 +73,48 @@ pub fn pen_arrow_right(w: f32, h: f32, weight: f32, seed: i64, scale: f32) -> Di
     sized(w, h).child(printed(w, h, &arrow_rgba(w, h, weight, seed, true, scale)))
 }
 
-/// `BackButton`: a pen arrow, "back" in brush and the esc key, on one centre line.
-fn back_button(scale: f32) -> Div {
+/// `BackButton`: a pen arrow, "back" in brush and the esc key, on one centre line,
+/// with Iris's grey ink wash on hover and a small press squeeze.
+fn back_button(press: Press, scale: f32) -> AnyElement {
     let back_h = line_box(24.0, BRUSH_LINE);
-    // The esc key at 85% of the current zoom: laid out smaller, as GPUI can't scale a box.
     let esc_label = crate::keys::key("esc");
-    let esc = with_zoom(zoom() * 0.85, || keycap(&esc_label, scale));
-    div().flex().flex_row().gap(z(6.0)).items_center().pl(z(6.0)).pr(z(2.0)).py(z(2.0))
-        .child(pen_arrow(30.0, 16.0, 2.6, 3, scale))
-        .child(div().relative().top(z(-3.0)).h(z(back_h)).child(t("back", brush(24.0), hue::I12)))
-        .child(esc)
+    let word_w = brush_w("back", 24.0);
+    let esc_w = crate::keycap::chip_size(&esc_label).0 * 0.85;
+    let w = (6.0 + 30.0 + 6.0 + word_w + 6.0 + esc_w + 8.0).ceil();
+    let h = (back_h + 4.0).ceil();
+    let l = crate::interact::get().unwrap_or_else(|| crate::interact::Live::still_at(scale));
+    let act = press.is_some().then(|| crate::interact::act(|_, _| {}));
+    let el = crate::interact::pressable(&l, "slip-back", w, h, 0.96, act, move |hover| {
+        // The esc key at 85% of the current zoom: laid out smaller, as GPUI can't scale a box.
+        let esc = with_zoom(zoom() * 0.85, || keycap(&esc_label, scale));
+        let content = div()
+            .flex().flex_row().gap(z(6.0)).items_center().w(z(w)).h(z(h)).pl(z(6.0)).pr(z(8.0)).py(z(2.0))
+            .child(pen_arrow(30.0, 16.0, 2.6, 3, scale))
+            .child(div().relative().top(z(-3.0)).h(z(back_h)).child(t("back", brush(24.0), hue::I12)))
+            .child(esc);
+        let mut box_ = sized(w, h);
+        if hover > 0.001 {
+            box_ = box_.child(at(hand_fill(19, 0.5, w, h, crate::interact::alpha(col(hue::I3), hover)), 0.0, 0.0));
+        }
+        box_.child(at(content, 0.0, 0.0)).into_any_element()
+    });
+    match press {
+        Some(p) => div()
+            .id("back")
+            .role(gpui::Role::Button)
+            .aria_label("Back")
+            .cursor_pointer()
+            .on_click(p("back"))
+            .child(el)
+            .into_any_element(),
+        None => el.into_any_element(),
+    }
 }
 
-pub fn header(scale: f32) -> Div {
+pub fn header_live(press: Press, scale: f32) -> Div {
     let (logo, _, _) = letters::iris_logo(18.0, scale);
     div().flex().flex_row().items_center().px(z(16.0)).pb(z(10.0))
-        .child(div().relative().left(z(-6.0)).top(z(3.0)).child(back_button(scale)))
+        .child(div().relative().left(z(-6.0)).top(z(3.0)).child(back_button(press, scale)))
         .child(div().flex_grow_1())
         .child(logo)
 }
@@ -228,7 +254,7 @@ pub fn para(s: impl Into<String>, ts: Ts, c: Rgb8, w: f32) -> Div {
 
 /// Wrapped text clamped to `max_lines` with a guaranteed trailing `…` and warm-paper hover tooltip
 /// when truncated. Returns `None` for blank/whitespace-only strings.
-fn para_clamped(id: impl Into<ElementId>, s: &str, ts: Ts, c: Rgb8, w: f32, max_lines: usize) -> Option<AnyElement> {
+pub(crate) fn para_clamped(id: impl Into<ElementId>, s: &str, ts: Ts, c: Rgb8, w: f32, max_lines: usize) -> Option<AnyElement> {
     let full = s.trim();
     if full.is_empty() {
         return None;
@@ -314,8 +340,64 @@ pub(crate) fn title_room(text_col_w: f32, inner: f32, lead_lines: usize) -> f32 
     if 6.0 + lead_lines as f32 * body().line >= SIZE.1 { inner } else { text_col_w + TITLE_SPILL }
 }
 
-pub fn view_live_w(p: &Page, press: Press, slip_w: f32, scale: f32) -> Div {
+pub fn view_live_w(p: &Page, press: Press, slip_w: f32, t_clock: f64, scale: f32) -> Div {
     let inner = (slip_w - 32.0).max(160.0);
+    // The answer's button: the shared kit's (hover, press), the slip hearing the press.
+    let button = |title: &'static str, primary: bool| -> AnyElement {
+        use crate::controls::{self, Button};
+        let b = if primary { Button::primary(title) } else { Button::secondary(title) }.compact().id(format!("page-{title}"));
+        let (el, _) = controls::button(&b, scale, crate::interact::act(|_, _| {}));
+        let wrap = div().id("page-action").child(el);
+        match press {
+            Some(p) => wrap.on_click(p("page-action")).into_any_element(),
+            None => wrap.into_any_element(),
+        }
+    };
+
+    // During an active update or download, show the same live raining-lily sky band as the menu
+    // bar slip header and Settings › Updates instead of a frozen resting bloom.
+    if matches!(p.outcome, Outcome::Updating) || p.progress.is_some() {
+        let band_w = (slip_w - 20.0).max(40.0);
+        let ghost = if p.title.eq_ignore_ascii_case("The new Iris is ready") { "Ready" } else { "Updating" };
+        let default_frac = if ghost == "Ready" { 1.0 } else { 0.0 };
+        let frac = p.progress.map(crate::slip::sanitize_progress).unwrap_or(default_frac);
+        let g_scale = crate::slip::GARDEN_SCALE;
+        let band_h = crate::slip::BAND_H;
+        let (g, side) = garden::garden(garden::Stage::Watering, frac, Some(frac), t_clock, g_scale * zoom(), scale);
+        let side = side / zoom();
+        let pad = garden::PAD * g_scale;
+        let spoken = format!("{}. {}", p.title, p.lead);
+        let band = sized(band_w, band_h + 12.0)
+            .child(at(
+                div().id("status").role(gpui::Role::Label).aria_label(spoken).child(crate::slip::status_band_view(ghost, band_w, t_clock, scale)),
+                0.0,
+                0.0,
+            ))
+            .child(at(
+                printed(side, side, &g),
+                band_w - garden::SIZE * g_scale - pad,
+                band_h + 16.0 - garden::SIZE * g_scale - pad,
+            ));
+        let mut details = div().flex().flex_col().gap(z(10.0)).px(z(16.0));
+        if let Some(lead_el) = para_clamped("page-lead", &p.lead, body(), hue::I11, inner, LEAD_MAX_LINES) {
+            details = details.child(lead_el);
+        }
+        if let Some(frac) = p.progress {
+            details = details.child(crate::slip::progress_track(frac, inner, scale));
+        }
+        if let Some((title, primary)) = page_button_spec(p, false) {
+            details = details.child(div().flex().flex_row().child(button(title, primary)));
+        }
+        return div()
+            .flex()
+            .flex_col()
+            .gap(z(8.0))
+            .pt(z(20.0))
+            .pb(z(10.0))
+            .child(div().px(z(10.0)).child(band))
+            .child(details);
+    }
+
     let art_w = 116.0;
     let text_col_w = (inner - art_w - 8.0).max(80.0);
     let title_color = if p.warning { hue::RED_TEXT } else { hue::I12 };
@@ -348,35 +430,15 @@ pub fn view_live_w(p: &Page, press: Press, slip_w: f32, scale: f32) -> Div {
     if let Some(lead_el) = para_clamped("page-lead", &p.lead, body(), hue::I11, text_col_w, LEAD_MAX_LINES) {
         words = words.child(lead_el);
     }
-    // Live, the letter plays from the update check's clocks; during an active install/build
-    // (`Outcome::Updating` or `progress.is_some()`), hold the calm resting bloom rather than
-    // replaying a stale check scene.
+    // Live, the letter plays from the update check's clocks.
     let live = crate::interact::get().filter(|l| l.view.is_some());
-    let moment = if matches!(p.outcome, Outcome::Updating) || p.progress.is_some() {
-        None
-    } else {
-        live.as_ref().and_then(|l| PHASE.with(|ph| ph.borrow().as_ref().and_then(|ph| Moment::of(ph, l.reduce_motion))))
-    };
+    let moment = live.as_ref().and_then(|l| PHASE.with(|ph| ph.borrow().as_ref().and_then(|ph| Moment::of(ph, l.reduce_motion))));
     let art = match (&live, &moment) {
         (Some(l), Some(m)) => compact_scene(&p.outcome, l, m, scale),
         _ => div().flex_none().child(printed(SIZE.0, SIZE.1, &scene(&p.outcome, scale))),
     };
     let top = div().flex().flex_row().items_end().gap(z(8.0)).child(words).child(art);
     let mut v = div().flex().flex_col().gap(z(10.0)).px(z(16.0)).pt(z(14.0)).pb(z(10.0)).child(top);
-    if let Some(frac) = p.progress {
-        v = v.child(crate::slip::progress_track(frac, inner, scale));
-    }
-    // The answer's button: the shared kit's (hover, press), the slip hearing the press.
-    let button = |title: &'static str, primary: bool| -> AnyElement {
-        use crate::controls::{self, Button};
-        let b = if primary { Button::primary(title) } else { Button::secondary(title) }.compact().id(format!("page-{title}"));
-        let (el, _) = controls::button(&b, scale, crate::interact::act(|_, _| {}));
-        let wrap = div().id("page-action").child(el);
-        match press {
-            Some(p) => wrap.on_click(p("page-action")).into_any_element(),
-            None => wrap.into_any_element(),
-        }
-    };
     let items = clean_changes(&p.changes);
     let btn_spec = page_button_spec(p, !items.is_empty());
     if !items.is_empty() {

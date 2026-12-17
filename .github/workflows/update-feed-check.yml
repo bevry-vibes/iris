@@ -1,7 +1,8 @@
 # Daily health check for Iris's signed update feed (`policy.json` on the `updates` branch).
 # Verifies the Ed25519 signature against the compiled-in public policy keys, checks every
-# advertised platform target asset is reachable (and Windows manifests verify), and flags
-# invalid policy invariants (min_version > latest, blocked latest, URLs in copy).
+# advertised platform's download is reachable (the Mac zip; the Windows x64 and ARM64 installers,
+# whose manifests must verify), fails on a platform it doesn't know, and flags invalid policy
+# invariants (min_version > latest, blocked latest, URLs in copy).
 name: update-feed-check
 
 on:
@@ -80,12 +81,13 @@ jobs:
                   r = urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=20)
                   assert r.status == 200 and int(r.headers.get("Content-Length", "0")) > 1_000_000
                   print(f"  ✓ macOS asset reachable: {url}")
-              elif plat == "windows-x64":
-                  exe = f"{DOWNLOADS}v{latest}/Iris-Setup-x64.exe"
+              elif plat in ("windows-x64", "windows-arm64"):
+                  arch = plat.split("-", 1)[1]
+                  exe = f"{DOWNLOADS}v{latest}/Iris-Setup-{arch}.exe"
                   r = urllib.request.urlopen(urllib.request.Request(exe, method="HEAD"), timeout=20)
-                  assert r.status == 200 and int(r.headers.get("Content-Length", "0")) > 1_000_000
-                  man = urllib.request.urlopen(f"{DOWNLOADS}v{latest}/Iris-Setup-x64.manifest", timeout=20).read()
-                  sig = urllib.request.urlopen(f"{DOWNLOADS}v{latest}/Iris-Setup-x64.manifest.sig", timeout=20).read()
+                  assert r.status == 200 and int(r.headers.get("Content-Length", "0")) > 1_000_000, f"{plat}: installer missing or too small"
+                  man = urllib.request.urlopen(f"{DOWNLOADS}v{latest}/Iris-Setup-{arch}.manifest", timeout=20).read()
+                  sig = urllib.request.urlopen(f"{DOWNLOADS}v{latest}/Iris-Setup-{arch}.manifest.sig", timeout=20).read()
                   ok = False
                   for k in WIN_KEYS:
                       try:
@@ -94,6 +96,8 @@ jobs:
                           break
                       except Exception:
                           pass
-                  assert ok, "Windows manifest signature invalid"
-                  print(f"  ✓ Windows installer + manifest verified: {exe}")
+                  assert ok, f"{plat}: manifest signature invalid"
+                  print(f"  ✓ Windows {arch} installer + manifest verified: {exe}")
+              else:
+                  raise AssertionError(f"policy advertises a platform this check doesn't know: {plat}")
           PY

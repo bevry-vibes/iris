@@ -520,6 +520,7 @@ impl SlipView {
             "quit" => cx.quit(),
             "back" => {
                 self.page = false;
+                self.anim.borrow_mut().reset();
                 self.scroll.set_offset(point(px(0.0), px(0.0)));
             }
             // Check for Updates turns the page; when an update is already running, failed, or
@@ -707,6 +708,7 @@ impl SlipView {
         match k.key.as_str() {
             "escape" if self.page => {
                 self.page = false;
+                self.anim.borrow_mut().reset();
                 self.scroll.set_offset(point(px(0.0), px(0.0)));
             }
             "escape" => window.remove_window(),
@@ -1278,9 +1280,22 @@ pub(crate) fn update_page(
 ) -> Page {
     use crate::updater::{Phase, Status};
     if install_phase.is_user_visible_progress() {
+        let title = if matches!(install_phase, crate::update_install::InstallPhase::WaitingSafeToQuit { .. }) {
+            "The new Iris is ready"
+        } else {
+            "Updating"
+        };
+        let fallback = if matches!(install_phase, crate::update_install::InstallPhase::WaitingSafeToQuit { .. }) {
+            "The new Iris is ready to install."
+        } else {
+            "Downloading Iris…"
+        };
         return Page {
-            title: "Updating".into(),
-            lead: install_phase.progress_caption().unwrap_or_else(|| "Downloading Iris…".into()),
+            title: title.into(),
+            lead: install_phase
+                .progress_caption()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| fallback.into()),
             outcome: Outcome::Updating,
             changes: vec![],
             button: install_phase.is_cancellable().then_some("Cancel"),

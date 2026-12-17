@@ -1,6 +1,8 @@
 //! Settings pages, one file each.
 pub mod about;
 pub mod apps;
+pub mod glitter;
+pub mod journal;
 pub mod model;
 pub mod notes;
 pub mod privacy;

@@ -380,6 +380,7 @@ fn garden_sheet(stage: Stage, progress: f64, growth: Option<f64>, t: f64, zoom: 
     let plate = Plate { w: side, h: side, scale };
     let mut sh = Sheet::new(plate, 0.0, 0.0, 0.0);
     let base = Transform::from_scale(zoom, zoom).pre_translate(PAD, PAD);
+    let progress = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
     let stage = if growth.is_some() { Stage::Watering } else { stage };
 
     // The sun, behind everything, once the model is loading.
@@ -391,7 +392,7 @@ fn garden_sheet(stage: Stage, progress: f64, growth: Option<f64>, t: f64, zoom: 
     let mut size = 1.0;
     let mut open = stage >= Stage::Allowed;
     if let Some(gr) = growth {
-        let gr = gr.clamp(0.0, 1.0);
+        let gr = if gr.is_finite() { gr.clamp(0.0, 1.0) } else { 0.0 };
         size = 0.36 + 0.64 * ease(gr);
         open = (gr - 0.35) / 0.4 >= 0.5;
     }
@@ -537,6 +538,16 @@ mod tests {
         let (w2, h2, b) = garden_rgba(Stage::Watering, 0.37, None, 1000.5, 1.0, 1.0);
         assert_eq!((w1, h1), (w2, h2));
         assert_ne!(a, b, "watering garden (rain, cloud, butterfly, flower sway) must move as t advances");
+
+        let (gw1, gh1, ga) = garden_rgba(Stage::Watering, 0.54, Some(0.54), 1000.0, 0.66, 1.0);
+        let (gw2, gh2, gb) = garden_rgba(Stage::Watering, 0.54, Some(0.54), 1000.5, 0.66, 1.0);
+        assert_eq!((gw1, gh1), (gw2, gh2));
+        assert_ne!(ga, gb, "update garden (rainy sky, growth, butterfly swarm) must move as t advances");
+
+        // Non-finite progress/growth must degrade cleanly to 0.0 instead of erasing the lily.
+        let (_, _, nan_img) = garden_rgba(Stage::Watering, f64::NAN, Some(f64::NAN), 1000.0, 0.66, 1.0);
+        let (_, _, zero_img) = garden_rgba(Stage::Watering, 0.0, Some(0.0), 1000.0, 0.66, 1.0);
+        assert_eq!(nan_img, zero_img, "NaN growth must match 0.0 sprout, never vanish");
     }
 
     #[test]

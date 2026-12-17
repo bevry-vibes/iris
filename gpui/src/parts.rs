@@ -62,6 +62,8 @@ pub const MONO_ADVANCE: f32 = 0.650;
 pub const MONO_LINE: f32 = 1.2;
 pub const BRUSH_LINE: f32 = 1.26;
 pub const BRUSH_ASCENT: f32 = 0.96;
+/// Caveat Brush's x-height (`OS/2.sxHeight`, 420 of 1000 units).
+pub const BRUSH_X_HEIGHT: f32 = 0.42;
 
 /// A line's box: SwiftUI lays a line out on whole points (13.5 pt Martian takes 17, not 16.2).
 pub fn line_box(size: f32, share: f32) -> f32 {
@@ -931,7 +933,7 @@ fn cut_brush(s: &str, size: f32, max_w: f32) -> (String, bool) {
     let mut best = String::from("…");
     for n in 1..=graphemes.len() {
         let prefix: String = graphemes[..n].concat();
-        let cand = format!("{}…", prefix.trim_end());
+        let cand = format!("{}…", prefix.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':')));
         if brush_w(&cand, size) <= max_w {
             best = cand;
         } else {
@@ -1020,97 +1022,52 @@ fn red_note(note: &str, size: f32, scale: f32) -> (Div, f32) {
     }
 }
 
-/// Wraps a red brush note into up to 2 balanced lines fitting `max_w`.
-fn wrap_brush_two(note: &str, size: f32, max_w: f32) -> Vec<String> {
-    let words: Vec<&str> = note.split_whitespace().collect();
-    if words.len() <= 1 {
-        return vec![cut_brush(note, size, max_w).0];
-    }
-    // Prefer splitting after a sentence boundary (". " or "? ") when both halves fit cleanly.
-    let mut best: Option<(String, String, f32)> = None;
-    for split in 1..words.len() {
-        let a = words[..split].join(" ");
-        let b = words[split..].join(" ");
-        let wa = brush_w(&a, size);
-        let wb = brush_w(&b, size);
-        if wa <= max_w && wb <= max_w {
-            let sentence_bonus = if words[split - 1].ends_with(['.', '?', '!']) { -80.0 } else { 0.0 };
-            let score = (wa - wb).abs() + sentence_bonus;
-            if best.as_ref().is_none_or(|(_, _, bs)| score < *bs) {
-                best = Some((a, b, score));
-            }
-        }
-    }
-    if let Some((a, b, _)) = best {
-        return vec![a, b];
-    }
-    // Greedy fallback: pack line 1, truncate line 2 if still too long.
-    let mut line1 = String::new();
-    let mut idx = 0;
-    while idx < words.len() {
-        let cand = if line1.is_empty() { words[idx].to_string() } else { format!("{line1} {}", words[idx]) };
-        if !line1.is_empty() && brush_w(&cand, size) > max_w {
-            break;
-        }
-        line1 = cand;
-        idx += 1;
-    }
-    if idx >= words.len() {
-        return vec![cut_brush(&line1, size, max_w).0];
-    }
-    let line2 = cut_brush(&words[idx..].join(" "), size, max_w).0;
-    vec![cut_brush(&line1, size, max_w).0, line2]
-}
-
-/// A failed check at the panel's bottom left, constrained to `max_w`: uses 24 pt when it fits,
-/// steps gently to 21 pt, or wraps onto two balanced 19.5 pt lines so long Windows/narrow notes
-/// never push right-hand actions off-paper.
-pub fn problem_note_fit(note: &str, max_w: f32, scale: f32) -> (Div, f32) {
-    let text_max = (max_w - 32.0).max(60.0);
+/// A failed check at the panel's bottom left, on one line within `max_w`: 24 pt when it fits,
+/// then 21, then 19.5, and past that cut with "…" (the `bool`), so the panel can show the whole
+/// note on hover. VoiceOver always hears the whole note.
+pub fn problem_note_fit(note: &str, max_w: f32, scale: f32) -> (Div, f32, bool) {
+    let text_max = (max_w - 32.0).max(0.0);
     let qh = line_box(20.0, BRUSH_LINE);
     let qw = brush_w("?", 20.0);
     let mark = sized(24.0, 24.0)
         .child(at(t("?", brush(20.0).line(qh), hue::RED_TEXT), (24.0 - qw) / 2.0, (24.0 - qh) / 2.0))
         .child(at(crate::toast::brush_ring(ink::RED, 9, 24.0, 24.0, 1.0, scale), 0.0, 0.0));
 
-    for size in [24.0f32, 21.0] {
-        if brush_w(note, size) <= text_max {
-            let (words, ww) = red_note(note, size, scale);
-            let lh = line_box(size, BRUSH_LINE);
-            let h = lh.max(24.0);
-            let w = 24.0 + 8.0 + ww;
-            return (sized(w, h).child(at(mark, 0.0, (h - 24.0) / 2.0)).child(at(words, 32.0, (h - lh) / 2.0)), w);
-        }
-    }
-
-    let size = 19.5f32;
-    let lines = wrap_brush_two(note, size, text_max);
+    let size = [24.0f32, 21.0, 19.5].into_iter().find(|s| brush_w(note, *s) <= text_max).unwrap_or(19.5);
+    let (shown, was_cut) = cut_brush(note, size, text_max);
+    let (words, ww) = red_note(&shown, size, scale);
     let lh = line_box(size, BRUSH_LINE);
-    let step = lh - 2.0;
-    let mut ww = 0.0f32;
-    let mut col_box = div().flex().flex_col();
-    let total_h = (lh + step * (lines.len().saturating_sub(1) as f32)).max(24.0);
-    for (idx, line) in lines.iter().enumerate() {
-        let lw = brush_w(line, size);
-        ww = ww.max(lw);
-        let (line_el, _) = if raster::has_all_glyphs(CAVEAT, line) {
-            let (lead, _) = brush_box(line, size);
-            let base = size * BRUSH_ASCENT;
-            let n = line.clone();
-            let e = turned(format!("red2-{line}-{size}-{idx}"), lw, lh, 8.0, -1.2, scale, move |s| {
-                word_into(s, brush(size), &n, lead, base + (lh - size * 1.26) / 2.0, hue::RED_TEXT);
-            });
-            (e, lw)
-        } else {
-            (sized(lw, lh).child(t(line.clone(), brush(size), hue::RED_TEXT)), lw)
-        };
-        let y = idx as f32 * step;
-        col_box = col_box.child(at(line_el, 0.0, y));
-    }
+    let h = lh.max(24.0);
     let w = 24.0 + 8.0 + ww;
-    (sized(w, total_h)
-        .child(at(mark, 0.0, (total_h - 24.0) / 2.0))
-        .child(at(sized(ww, total_h).child(col_box), 32.0, 0.0)), w)
+    let turn = if raster::has_all_glyphs(CAVEAT, &shown) { -2.0 } else { 0.0 };
+    let (mark_y, words_y) = mark_beside(first_word_mid(&shown, size, ww, lh, turn), h, lh);
+    (sized(w, h).child(at(mark, 0.0, mark_y)).child(at(words, 32.0, words_y)), w, was_cut)
+}
+
+/// The least room `problem_note_fit` needs to show `note` whole: the mark, then the words at
+/// their smallest size.
+pub fn problem_note_w(note: &str) -> f32 {
+    24.0 + 8.0 + brush_w(note, 19.5)
+}
+
+/// How far down a red note's line box the middle of its first word's x-height sits, once
+/// the line is turned `degrees` about its centre (a long line's start sits lower than its middle).
+fn first_word_mid(line: &str, size: f32, w: f32, lh: f32, degrees: f32) -> f32 {
+    let baseline = size * BRUSH_ASCENT + (lh - size * BRUSH_LINE) / 2.0;
+    let mid_y = baseline - size * BRUSH_X_HEIGHT / 2.0;
+    let first = line.split_whitespace().next().unwrap_or(line);
+    let mid_x = brush_box(line, size).0 + brush_w(first, size) / 2.0;
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    lh / 2.0 + (mid_x - w / 2.0) * sin + (mid_y - lh / 2.0) * cos
+}
+
+/// Puts the 24 pt mark level with the first word (`mid`, from the top of its `lh` line), meeting
+/// halfway so the pair stays centred in the `h` row: the mark comes down and the words go up by
+/// the same amount. Returns the mark's and the words' top.
+fn mark_beside(mid: f32, h: f32, lh: f32) -> (f32, f32) {
+    let words_y = (h - lh) / 2.0;
+    let gap = (words_y + mid) - h / 2.0;
+    (h / 2.0 + gap / 2.0 - 12.0, words_y - gap / 2.0)
 }
 
 /// `Badge(tone: .warn)`: a tinted label with a pen outline (being phased out in Swift; drawn
@@ -1533,9 +1490,67 @@ pub fn setting_row(title: &str, detail: Option<&str>, control: impl IntoElement,
     let words_w = (w - control_w - 16.0).max(80.0);
     let mut words = column().gap(z(3.0)).w(z(words_w)).child(t(title, body(), hue::I12));
     if let Some(d) = detail {
-        words = words.child(para_out(d, caption(), hue::I10, words_w));
+        words = words.child(spoken_detail(title, d, para_out(d, caption(), hue::I10, words_w)));
     }
     row().w(z(w)).gap(z(16.0)).items_center().child(words).child(control)
+}
+
+/// A row's explanation as VoiceOver reads it: printed text has no voice of its own, so the hint
+/// under a setting's name is a label carrying its words, read after the control the name labels.
+fn spoken_detail(title: &str, detail: &str, printed: impl IntoElement) -> Stateful<Div> {
+    div().id(SharedString::from(format!("detail-{title}"))).role(Role::Label).aria_label(detail.to_string()).child(printed)
+}
+
+/// The most a Gutter row's words take: a name and a short hint, never running up to the control.
+pub const GUTTER_WORDS_MAX: f32 = 300.0;
+/// The least paper between a Gutter row's words and its control column.
+pub const GUTTER_GAP: f32 = 24.0;
+/// Narrower than this, a Gutter row's words can't sit beside the controls: the control folds under them.
+pub const GUTTER_WORDS_MIN: f32 = 220.0;
+/// Room between the words and a folded control.
+const GUTTER_FOLD_GAP: f32 = 8.0;
+
+/// Where a Gutter row's parts go on a page `w` wide whose controls share one column `ctl_w` wide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gutter {
+    /// How wide the name and hint wrap.
+    pub words_w: f32,
+    /// The control sits under the words instead of in the column at the right.
+    pub folded: bool,
+}
+
+/// The Gutter rule (Settings › General): the words stop well short of the page's widest control,
+/// so a hint never reads into the choice beside it; controls stay at the row's right edge. When
+/// the window is too narrow for both, the control folds under its words.
+pub fn gutter(w: f32, ctl_w: f32) -> Gutter {
+    let room = w - ctl_w - GUTTER_GAP;
+    if room < GUTTER_WORDS_MIN {
+        Gutter { words_w: w, folded: true }
+    } else {
+        Gutter { words_w: room.min(GUTTER_WORDS_MAX), folded: false }
+    }
+}
+
+/// A Gutter row: name and hint at the left, kept short of a control column `ctl_w` wide (the
+/// page's widest control); the control at the right edge (or under the words, folded).
+pub fn gutter_row(title: &str, detail: Option<&str>, control: impl IntoElement, ctl_w: f32, w: f32) -> Div {
+    let g = gutter(w, ctl_w);
+    let mut words = column().gap(z(3.0)).w(z(g.words_w)).child(t(title, body(), hue::I12));
+    if let Some(d) = detail {
+        words = words.child(spoken_detail(title, d, para_out(d, caption(), hue::I10, g.words_w)));
+    }
+    if g.folded {
+        column().w(z(w)).gap(z(GUTTER_FOLD_GAP)).child(words).child(row().child(control))
+    } else {
+        row().w(z(w)).items_center().child(words).child(grow()).child(control)
+    }
+}
+
+/// How much taller a Gutter row stands than a one-line hint beside a control `ctl_h` tall.
+pub fn gutter_extra_h(detail: &str, ctl_w: f32, ctl_h: f32, w: f32) -> f32 {
+    let g = gutter(w, ctl_w);
+    let extra_lines = push_out(detail, g.words_w, caption().size).len().saturating_sub(1) as f32;
+    extra_lines * caption().line + if g.folded { GUTTER_FOLD_GAP + ctl_h } else { 0.0 }
 }
 
 /// The faint rule between rows.
@@ -1878,6 +1893,29 @@ pub fn scroll_key(key: &str, handle: &gpui::ScrollHandle, page_step: f32) -> boo
 #[cfg(test)]
 mod tests {
     use super::marker_rgba;
+
+    #[test]
+    fn gutter_keeps_words_short_of_the_controls_and_folds_when_narrow() {
+        use super::{GUTTER_GAP, GUTTER_WORDS_MAX, GUTTER_WORDS_MIN, gutter};
+        // The default window: words capped, a wide gap before the shared control column.
+        let g = gutter(612.0, 236.0);
+        assert!(!g.folded);
+        assert_eq!(g.words_w, GUTTER_WORDS_MAX);
+        assert!(612.0 - 236.0 - g.words_w >= GUTTER_GAP + 40.0, "the hint stops well short of the choice");
+        // A little narrower: the words give up room, never the gap.
+        let g = gutter(540.0, 236.0);
+        assert!(!g.folded);
+        assert_eq!(g.words_w, 540.0 - 236.0 - GUTTER_GAP);
+        // The narrowest window (680pt, about 423 of content): the control folds under its words.
+        let g = gutter(423.0, 236.0);
+        assert!(g.folded);
+        assert_eq!(g.words_w, 423.0);
+        // Never a words column thinner than the least that still reads.
+        for w in (300..900).step_by(7) {
+            let g = gutter(w as f32, 236.0);
+            assert!(g.folded || g.words_w >= GUTTER_WORDS_MIN);
+        }
+    }
 
     #[test]
     fn marker_paintbrush_stays_in_bounds_with_frayed_bristles() {

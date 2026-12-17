@@ -778,6 +778,16 @@ fn push_news_coalesced(queue: &mut Vec<NewsEvent>, event: NewsEvent) {
 
 /// Converts a single parsed `WireEvent` into a coalesced `NewsEvent`, maintaining per-check
 /// delta reconstruction buffers on the reader thread.
+/// A failed check always says something: a missing or blank note becomes `ProblemNote.unknown`'s
+/// words, without "one more go?" when there's no Try again.
+pub(crate) fn note_or_catch_all(note: Option<String>, can_retry: bool) -> String {
+    match note {
+        Some(n) if !n.trim().is_empty() => n,
+        _ if can_retry => "couldn't finish that. one more go?".into(),
+        _ => "couldn't finish that".into(),
+    }
+}
+
 fn decode_wire_event(wire: WireEvent, accum: &mut HashMap<i64, String>, queue: &mut Vec<NewsEvent>) {
     match wire {
         WireEvent::State { state, model, fraction, failure } => {
@@ -874,11 +884,12 @@ fn decode_wire_event(wire: WireEvent, accum: &mut HashMap<i64, String>, queue: &
         }
         WireEvent::Failed { id, problem, check_failed } => {
             accum.remove(&id);
+            let can_retry = problem.can_retry.unwrap_or(false);
             let p = Problem {
-                note: problem.note.unwrap_or_default(),
+                note: note_or_catch_all(problem.note, can_retry),
                 lead: problem.lead.unwrap_or_default(),
                 detail: problem.detail.unwrap_or_default(),
-                can_retry: problem.can_retry.unwrap_or(false),
+                can_retry,
                 circled: problem.circled.unwrap_or(false),
                 check_failed: check_failed.unwrap_or(false),
             };
@@ -1681,7 +1692,7 @@ mod tests {
     use super::{
         BrainTransport, Capabilities, Engine, Event, Mode, NewsEvent, RESPAWN_BACKOFF, RESPAWN_WINDOW,
         RespawnDecision, RespawnPolicy, WireEvent, apply_partial_delta, decode_wire_event, gone_problem,
-        keeps_stopping_failure, partial_interval_for_draft, prewarm_key, push_early_event,
+        keeps_stopping_failure, note_or_catch_all, partial_interval_for_draft, prewarm_key, push_early_event,
         resolve_hello_capabilities, secondary_prewarm_count,
     };
     use crate::model::Answer;
@@ -1693,6 +1704,13 @@ mod tests {
     const S: Duration = Duration::from_secs(1);
     const MIN: Duration = Duration::from_secs(60);
     use RespawnDecision::{RetryAfter, Stopping, Tripped};
+
+    #[test]
+    fn a_failed_check_without_a_note_still_says_something() {
+        assert_eq!(note_or_catch_all(None, true), "couldn't finish that. one more go?");
+        assert_eq!(note_or_catch_all(Some("  ".into()), false), "couldn't finish that");
+        assert_eq!(note_or_catch_all(Some("ran out of time. one more go?".into()), true), "ran out of time. one more go?");
+    }
 
     #[test]
     fn three_stops_wait_1_5_30_seconds_and_the_fourth_trips() {

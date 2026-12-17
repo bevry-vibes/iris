@@ -208,6 +208,23 @@ impl Drop for SettingsView {
     }
 }
 
+/// Pure clock rule for live gardens inside Settings (Model & Updates): freezes at `1000.0` under
+/// Reduce Motion, sealed verification (`driven`), or idle Light Mode, and advances smoothly while
+/// active download/update work is underway or when motion is enabled.
+pub(crate) fn settings_garden_t(
+    reduce_motion: bool,
+    driven: bool,
+    light: bool,
+    active_work: bool,
+    elapsed_secs: f64,
+) -> f64 {
+    if reduce_motion || driven || (light && !active_work) {
+        1000.0
+    } else {
+        1000.001 + elapsed_secs.max(0.0)
+    }
+}
+
 /// The values the page draws, from the settings saved on this Mac and the brain.
 fn values(anim: &Anim, reduce_motion: bool, page: Page, garden_t: f64, cx: &App) -> Values {
     let brain = crate::brain::get(cx).map(|b| b.read(cx));
@@ -311,6 +328,7 @@ fn values(anim: &Anim, reduce_motion: bool, page: Page, garden_t: f64, cx: &App)
             install_phase: Some(crate::update_install::phase(cx)),
             last_install_error: crate::update_watch::last_install_error(cx),
             has_pending_update: crate::update_watch::posture(cx).show_settings_dot,
+            garden_t,
         }
     })
 }
@@ -329,6 +347,7 @@ impl Render for SettingsView {
             crate::menu_panel::close_now(window, cx);
             self.anim.borrow_mut().reset();
             crate::pages::about::reset();
+            crate::pages::journal::reset();
             self.scroll = ScrollHandle::new();
             self.last_max_scroll.set(-1.0);
             // Unmounted fields stop blinking instead of waking Settings every 530 ms.
@@ -347,11 +366,17 @@ impl Render for SettingsView {
         }
         let light = crate::app::with_settings(|s| s.light_mode_active());
         let model_working = crate::brain::get(cx).is_some_and(|b| b.read(cx).engine.is_working());
-        let garden_t = if self.reduce_motion || crate::driven::on() || (light && !model_working) {
-            1000.0
-        } else {
-            1000.001 + self.start.elapsed().as_secs_f64()
-        };
+        let updating = matches!(crate::updater::phase(cx), crate::updater::Phase::Updating(_))
+            || crate::update_install::phase(cx).is_user_visible_progress();
+        let active_garden = (self.page == Page::Model && model_working)
+            || (self.page == Page::Updates && updating);
+        let garden_t = settings_garden_t(
+            self.reduce_motion,
+            crate::driven::on(),
+            light,
+            active_garden,
+            self.start.elapsed().as_secs_f64(),
+        );
         self.values = values(&self.anim.borrow(), self.reduce_motion, self.page, garden_t, cx);
         let t_values = began.elapsed().as_secs_f64() * 1000.0;
         let [word, tone_name, tone_how, rule, bench] = &self.fields;
@@ -410,15 +435,20 @@ impl Render for SettingsView {
                 }
             }
             Page::Updates => {
-                let updating = matches!(crate::updater::phase(cx), crate::updater::Phase::Updating(_))
-                    || crate::update_install::phase(cx).is_user_visible_progress();
                 if updating {
                     tick_ms = Some(crate::garden::frame_interval(light).as_millis() as u64);
                 }
             }
-            Page::About if !driven && !self.reduce_motion && !light && active_win && crate::pages::about::is_meadow_animating() => {
-                // Paced to match `iris-meadow`'s 30 FPS rate instead of 60–120 Hz VSync RAF.
-                tick_ms = Some(33);
+            Page::About if crate::pages::journal::is_moving() => {
+                // A page of the journal turning, its flap folding, or IRIS's stickers slapping down.
+                want_raf = true;
+            }
+            Page::About => {
+                // 02 lying open: wake when its next letter is cut anew, and not before.
+                if let Some(secs) = crate::pages::journal::wake_in() {
+                    tick_ms = Some(((secs * 1000.0).ceil() as u64).max(16));
+                    one_shot = true;
+                }
             }
             _ => {}
         }
@@ -491,6 +521,15 @@ impl Render for SettingsView {
                             return;
                         }
                         _ => {}
+                    }
+                }
+                // About's journal: ← → turn its pages, Esc closes it.
+                if v.page == Page::About {
+                    let instant = v.reduce_motion || crate::driven::on() || crate::app::with_settings(|s| s.light_mode_active());
+                    if crate::pages::journal::key(k.key.as_str(), instant) {
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
                     }
                 }
                 if crate::parts::scroll_key(k.key.as_str(), &v.scroll, scroll_step) {
@@ -667,4 +706,18 @@ pub fn bench_command(arg: &str, cx: &mut App) -> bool {
         cx.notify();
         true
     }).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settings_garden_t;
+
+    #[test]
+    fn settings_garden_clock_advances_while_updating_even_in_light_mode() {
+        assert_eq!(settings_garden_t(true, false, false, true, 2.5), 1000.0);
+        assert_eq!(settings_garden_t(false, true, false, true, 2.5), 1000.0);
+        assert_eq!(settings_garden_t(false, false, true, false, 2.5), 1000.0);
+        assert!((settings_garden_t(false, false, true, true, 2.5) - 1002.501).abs() < 1e-6);
+        assert!((settings_garden_t(false, false, false, false, 1.25) - 1001.251).abs() < 1e-6);
+    }
 }

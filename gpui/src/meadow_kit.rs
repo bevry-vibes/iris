@@ -135,6 +135,31 @@ pub fn straight(pm: &Pixmap) -> Vec<u8> {
     out
 }
 
+/// A premultiplied pixmap as straight-alpha BGRA (fused demultiply + RB swap for GPUI).
+pub fn straight_bgra(pm: &Pixmap) -> Vec<u8> {
+    let src = pm.data();
+    let mut out = vec![0u8; src.len()];
+    for (d, s) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        let a = s[3] as u32;
+        if a == 0 {
+            continue;
+        }
+        if a == 255 {
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = 255;
+        } else {
+            let half = a / 2;
+            d[0] = ((s[2] as u32 * 255 + half) / a).min(255) as u8;
+            d[1] = ((s[1] as u32 * 255 + half) / a).min(255) as u8;
+            d[2] = ((s[0] as u32 * 255 + half) / a).min(255) as u8;
+            d[3] = a as u8;
+        }
+    }
+    out
+}
+
 /// SwiftUI's `.blur(radius:)`: a Gaussian with that sigma (in pixels), as three box blurs.
 pub fn blur(pm: &mut Pixmap, sigma: f32) {
     let (w, h) = (pm.width() as usize, pm.height() as usize);
@@ -175,6 +200,56 @@ pub fn blur(pm: &mut Pixmap, sigma: f32) {
 #[allow(clippy::too_many_arguments)]
 pub fn box_pass(src: &[f32], dst: &mut [f32], len: usize, lines: usize, step: usize, line_step: usize, r: i64, norm: f32) {
     let len_i = len as i64;
+    // Vertical pass (`line_step == 1`, `step == width`): sweep row-by-row across all columns so
+    // reads and writes stream sequentially through L1/L2 cache while preserving each column's exact
+    // floating-point add/sub order.
+    if line_step == 1 && step > 1 {
+        let mut acc = vec![[0.0f32; 4]; lines];
+        let init_end = r.min(len_i - 1);
+        for i in 0..=init_end {
+            let row = &src[i as usize * step * 4..];
+            for l in 0..lines {
+                let o = l * 4;
+                acc[l][0] += row[o];
+                acc[l][1] += row[o + 1];
+                acc[l][2] += row[o + 2];
+                acc[l][3] += row[o + 3];
+            }
+        }
+        for i in 0..len_i {
+            let dst_row = &mut dst[i as usize * step * 4..];
+            for l in 0..lines {
+                let o = l * 4;
+                dst_row[o] = acc[l][0] * norm;
+                dst_row[o + 1] = acc[l][1] * norm;
+                dst_row[o + 2] = acc[l][2] * norm;
+                dst_row[o + 3] = acc[l][3] * norm;
+            }
+            let add_i = i + r + 1;
+            if add_i >= 0 && add_i < len_i {
+                let add_row = &src[add_i as usize * step * 4..];
+                for l in 0..lines {
+                    let o = l * 4;
+                    acc[l][0] += add_row[o];
+                    acc[l][1] += add_row[o + 1];
+                    acc[l][2] += add_row[o + 2];
+                    acc[l][3] += add_row[o + 3];
+                }
+            }
+            let sub_i = i - r;
+            if sub_i >= 0 && sub_i < len_i {
+                let sub_row = &src[sub_i as usize * step * 4..];
+                for l in 0..lines {
+                    let o = l * 4;
+                    acc[l][0] -= sub_row[o];
+                    acc[l][1] -= sub_row[o + 1];
+                    acc[l][2] -= sub_row[o + 2];
+                    acc[l][3] -= sub_row[o + 3];
+                }
+            }
+        }
+        return;
+    }
     for l in 0..lines {
         let base = l * line_step;
         let mut acc = [0.0f32; 4];

@@ -66,7 +66,7 @@ impl Page {
     #[cfg(feature = "tooling")]
     pub fn snapshot_height(self) -> f32 {
         let general = if crate::keys::is_mac() { 1798.0 } else { 1715.0 };
-        [general, 1304.0, 1111.0, 729.0, 829.0, 1252.0, 627.0, 1630.0, 1118.0][self.index()]
+        [general, 1304.0, 1111.0, 729.0, 829.0, 1252.0, 627.0, 1630.0, 1350.0][self.index()]
     }
     fn icon(self) -> Icon {
         [Icon::General, Icon::Shortcuts, Icon::Tones, Icon::Words, Icon::Apps, Icon::Model, Icon::Privacy, Icon::Updates, Icon::About][self.index()]
@@ -155,6 +155,8 @@ pub struct Values {
     pub last_install_error: Option<String>,
     /// Whether an update is waiting (shows a subtle printed riso dot on the Updates nav row).
     pub has_pending_update: bool,
+    /// Shared animation clock (`1000.0` when held still) for live gardens in Settings (Model & Updates).
+    pub garden_t: f64,
 }
 
 /// A tone's row on Tones.
@@ -221,6 +223,7 @@ impl Default for Values {
             model: None, idle_minutes: 30, load_at_launch: true, light_mode: false, fields: None, update_check: None,
             update_progress: None, update_staged: false,
             auto_check_updates: true, install_phase: None, last_install_error: None, has_pending_update: false,
+            garden_t: 1000.0,
         }
     }
 }
@@ -624,25 +627,30 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
     let cache = ["Off", "While open", "Recent"];
     let labels: Vec<String> = v.modes.iter().map(|m| m.1.clone()).collect();
     let ids: Vec<String> = v.modes.iter().map(|m| m.0.clone()).collect();
+    let starts_w = c::menu_fit_w(&labels, false, 170.0);
     let starts = c::menu(labels, v.starts_in, None, 170.0, move |i, _| {
         let id = ids[i].clone();
         crate::app::change(|s| s.default_mode = Some(id.clone()));
     });
+    let setup = c::secondary("Open setup", false, 32.0, true, s, act(|_, cx| crate::live_setup::show(cx)));
+    // Gutter: every row's words stop short of the page's widest control.
+    let ctl_col = [ink_choice_w(&place), ink_choice_w(&clean), ink_choice_w(&cache), starts_w, setup.1, 50.0].into_iter().fold(0.0, f32::max);
+    let words_w = gutter(w, ctl_col).words_w;
     let panel = column().gap(z(12.0)).w(z(w))
-        .child(setting_row("Where it opens", Some("Next to your text box. It moves to the other side when there's no room."),
+        .child(gutter_row("Where it opens", Some("Next to your text box. It moves to the other side when there's no room."),
             c::choice(&place, v.placement, "Where it opens", s, |i| change(move |s| s.placement = [Placement::AboveField, Placement::BelowField, Placement::NearPointer][i])),
-            ink_choice_w(&place), w))
+            ctl_col, w))
         .child(hairline(536, w))
-        .child(setting_row("Starts in", Some("Fix keeps your words and only corrects mistakes."), starts, 170.0, w))
+        .child(gutter_row("Starts in", Some("Fix keeps your words and only corrects mistakes."), starts, ctl_col, w))
         .child(hairline(541, w))
-        .child(setting_row("Show what changed", Some("New words in pink, removed ones crossed out."),
-            c::toggle(v.show_changes, "Show what changed", s, change(|s| s.show_changes = !s.show_changes)), 50.0, w))
+        .child(gutter_row("Show what changed", Some("New words in pink, removed ones crossed out."),
+            c::toggle(v.show_changes, "Show what changed", s, change(|s| s.show_changes = !s.show_changes)), ctl_col, w))
         .child(hairline(545, w))
-        .child(setting_row("Nothing to fix", Some("Show the panel, or a small message that fades."),
+        .child(gutter_row("Nothing to fix", Some("Show the panel, or a small message that fades."),
             c::choice(&clean, if v.panel_when_clean { 0 } else { 1 }, "Nothing to fix", s, |i| change(move |s| s.show_panel_when_clean = i == 0)),
-            ink_choice_w(&clean), w))
+            ctl_col, w))
         .child(hairline(549, w))
-        .child(setting_row("Remember answers", Some("Instant when you switch back to a tone. In memory only; Try again asks fresh."),
+        .child(gutter_row("Remember answers", Some("Instant when you switch back to a tone. In memory only; Try again asks fresh."),
             c::choice(&cache, v.answer_cache, "Remember answers", s, |i| act(move |_, _| {
                 let mode = [AnswerCache::Off, AnswerCache::WhileOpen, AnswerCache::Recent][i];
                 crate::app::change(move |s| s.answer_cache = mode);
@@ -650,7 +658,7 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
                     crate::live::clear_memo();
                 }
             })),
-            ink_choice_w(&cache), w));
+            ctl_col, w));
 
     let notes = [
         ("After replacing", "Says “fixed 4 words” or “replaced”."),
@@ -664,12 +672,13 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
     let on_stage = v.demo.map(|(n, _)| crate::pages::notes::NOTES.iter().position(|x| *x == n).unwrap_or(0)).unwrap_or(0);
     let mut rows = column().gap(z(12.0)).w(z(w));
     for (i, (title, detail)) in notes.iter().enumerate() {
+        let wash_h = 44.0 + gutter_extra_h(detail, ctl_col, 32.0, w);
         let r = match &live {
             None => {
-                let r = column().w(z(w)).py(z(6.0)).child(setting_row(title, Some(detail), c::toggle(v.notes[i], title, s, act(|_, _| {})), 50.0, w));
+                let r = column().w(z(w)).py(z(6.0)).child(gutter_row(title, Some(detail), c::toggle(v.notes[i], title, s, act(|_, _| {})), ctl_col, w));
                 // The row on the stage (the first, in a snapshot) takes the rail's hover wash.
                 if i == 0 {
-                    div().flex_none().relative().w(z(w)).child(at(hand_fill(title.len() as i64 * 5 + 1, 0.5, w + 16.0, 44.0, col(hue::I3)), -8.0, 0.0)).child(r)
+                    div().flex_none().relative().w(z(w)).child(at(hand_fill(title.len() as i64 * 5 + 1, 0.5, w + 16.0, wash_h, col(hue::I3)), -8.0, 0.0)).child(r)
                 } else { r }.into_any_element()
             }
             Some(l) => {
@@ -679,7 +688,7 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
                 let flip = change(move |s| {
                     if s.shows(name) { s.hidden_notes.push(name.into()) } else { s.hidden_notes.retain(|n| n != name) }
                 });
-                let row_ = column().w(z(w)).py(z(6.0)).child(setting_row(title, Some(detail), c::toggle_if(v.notes[i], title, s, enabled, flip), 50.0, w));
+                let row_ = column().w(z(w)).py(z(6.0)).child(gutter_row(title, Some(detail), c::toggle_if(v.notes[i], title, s, enabled, flip), ctl_col, w));
                 let row_ = faded(row_, if enabled { 1.0 } else { 0.45 });
                 // The row on the stage takes the rail's hover fill, fading in place; pointing at a
                 // row holds its clip.
@@ -689,7 +698,7 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
                     std::rc::Rc::new(move |on: bool, _: &mut App| anim.borrow_mut().demo.hold(if on { Some(i) } else { None }, i))
                 };
                 div().flex_none().relative().w(z(w))
-                    .child(at(hand_fill(title.len() as i64 * 5 + 1, 0.5, w + 16.0, 44.0, crate::interact::alpha(col(hue::I3), current)), -8.0, 0.0))
+                    .child(at(hand_fill(title.len() as i64 * 5 + 1, 0.5, w + 16.0, wash_h, crate::interact::alpha(col(hue::I3), current)), -8.0, 0.0))
                     .child(row_)
                     .id(gpui::SharedString::from(format!("note-row-{i}")))
                     .on_hover(l.hover_handler(&format!("note-row-{i}"), Some(hold)))
@@ -705,12 +714,11 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
     let demo = column().w(z(w)).pb(z(8.0)).child(crate::pages::notes::content(v, w, &Ctx { scale: s }));
     let speaks = column().gap(z(12.0)).w(z(w)).child(demo).child(rows);
 
-    let setup = c::secondary("Open setup", false, 32.0, true, s, act(|_, cx| crate::live_setup::show(cx)));
     let login = c::toggle(v.open_at_login, "Open at login", s, act(|_, _| crate::login_item::set(!crate::login_item::enabled())));
     let mut mac = column().gap(z(12.0)).w(z(w))
-        .child(setting_row("Open at login", Some(crate::words::w("Start Iris in the menu bar when you log in.")), login, 50.0, w));
+        .child(gutter_row("Open at login", Some(crate::words::w("Start Iris in the menu bar when you log in.")), login, ctl_col, w));
     if let Some(p) = &v.login_problem {
-        mac = mac.child(para_out(p, caption(), hue::WARN_TEXT, w));
+        mac = mac.child(para_out(p, caption(), hue::WARN_TEXT, words_w));
     }
     if crate::keys::is_mac() {
         let hide_icon = c::toggle(v.hide_menu_bar_icon, "Hide menu bar icon", s, act(|_, cx| {
@@ -726,11 +734,11 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
         }));
         mac = mac
             .child(hairline(583, w))
-            .child(setting_row(
+            .child(gutter_row(
                 "Hide menu bar icon",
                 Some("Keep Iris out of the menu bar. Open Iris from Spotlight or Applications to reach Settings again."),
                 hide_icon,
-                50.0,
+                ctl_col,
                 w,
             ));
         if v.hide_menu_bar_icon && v.flower_forced_visible {
@@ -738,13 +746,13 @@ fn general(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
                 "Shown temporarily until the urgent update is installed.",
                 caption(),
                 hue::WARN_TEXT,
-                w,
+                words_w,
             ));
         }
     }
     let mac = mac
         .child(hairline(584, w))
-        .child(setting_row("First-time setup", Some("Permission, model, and a practice box."), setup.0, setup.1, w));
+        .child(gutter_row("First-time setup", Some("Permission, model, and a practice box."), setup.0, ctl_col, w));
 
     vec![
         section(Some(1), "The panel", Some("What you see when you press the shortcut."), None, Some(panel), w, s),

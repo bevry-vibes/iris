@@ -230,55 +230,73 @@ pub fn hand_word(word: &str, size: f32, seed: i64, pattern: &[Style], weight: f3
     let px = riso::cached(format!("hand-{word}-{size}-{seed}-{weight}"), &plate, || {
         let (letters, _, _) = cached_layout.unwrap_or_else(|| layout(word, size, seed, pattern));
         let (pw, ph) = plate.px();
-        let mut pm = Pixmap::new(pw, ph).unwrap();
-        let ink_tile = tile(ink::INK, seed + 3, 0.22, 0.35);
-        let pink_tile = tile(ink::PINK, seed + 5, 0.55, 0.6);
-        fn shader(t: &Pixmap) -> tiny_skia::Shader<'_> { Pattern::new(t.as_ref(), SpreadMode::Repeat, FilterQuality::Nearest, 1.0, Transform::identity()) }
-        for l in &letters {
-            let turn = Transform::from_scale(scale, scale).pre_concat(Transform::from_rotate_at(l.tilt, l.center.0, l.center.1));
-            // One more pass of the pen: the letter nudged and turned about its middle.
-            let pass = |n: i32, spread: f32, turn_deg: f32| {
-                let d = size * spread * n as f32;
-                turn.pre_translate(l.center.0, l.center.1)
-                    .pre_concat(Transform::from_rotate(n as f32 * turn_deg - turn_deg))
-                    .pre_scale(1.0 + n as f32 * 0.02, 1.0 - n as f32 * 0.015)
-                    .pre_translate(-l.center.0 + if n == 1 { d } else { -d * 0.5 }, -l.center.1 + if n == 2 { d * 0.6 } else { -d * 0.3 })
-            };
-            let mut ink_pen = Paint::default();
-            ink_pen.set_color_rgba8(ink::INK.0, ink::INK.1, ink::INK.2, 255);
-            ink_pen.anti_alias = true;
-            let line = |w: f32| Stroke { width: w, line_cap: tiny_skia::LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
-            match l.style {
-                Style::Sketch => {
-                    for n in 0..2 {
-                        pm.stroke_path(&l.path, &ink_pen, &line(size * if n == 0 { 0.026 } else { 0.02 }), pass(n, 0.03, 3.0), None);
-                    }
-                }
-                Style::Scribble => {
-                    for n in 0..3 {
-                        pm.stroke_path(&l.path, &ink_pen, &line(size * [0.042, 0.03, 0.024][n as usize]), pass(n, 0.026, 2.6), None);
-                    }
-                }
-                Style::Fat | Style::Small => {
-                    let paint = Paint { shader: shader(&ink_tile), anti_alias: true, ..Default::default() };
-                    pm.fill_path(&l.path, &paint, FillRule::Winding, turn, None);
-                }
-                Style::Hollow => {
-                    let off = turn.pre_translate(size * 0.05, size * 0.04);
-                    let paint = Paint { shader: shader(&pink_tile), anti_alias: true, ..Default::default() };
-                    pm.fill_path(&l.path, &paint, FillRule::Winding, off, None);
-                    let mut pen = Paint::default();
-                    pen.set_color_rgba8(ink::INK.0, ink::INK.1, ink::INK.2, 255);
-                    pen.anti_alias = true;
-                    let st = Stroke { width: size * 0.05 * weight, line_join: LineJoin::Round, ..Default::default() };
-                    pm.stroke_path(&l.path, &pen, &st, turn, None);
-                }
-            }
-        }
-        // Straight alpha out.
-        pm.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect()
+        draw_letters(&letters, size, seed, weight, scale, pw, ph)
     });
     (px, w, h)
+}
+
+/// `HandWord` as straight RGBA, one letter at a time: each letter alone on the word's whole canvas (so they
+/// stack back into the word), for a picture that treats each letter its own way.
+pub fn hand_word_letters_rgba(word: &str, size: f32, seed: i64, pattern: &[Style], weight: f32, scale: f32) -> (Vec<Vec<u8>>, u32, u32, f32, f32) {
+    let (letters, w, h) = layout(word, size, seed, pattern);
+    let (pw, ph) = Plate { w, h, scale }.px();
+    let each = (0..letters.len()).map(|i| draw_letters(&letters[i..i + 1], size, seed, weight, scale, pw, ph)).collect();
+    (each, pw, ph, w, h)
+}
+
+/// Prints laid-out letters, `pw`×`ph` pixels, as straight RGBA.
+fn draw_letters(letters: &[Letter], size: f32, seed: i64, weight: f32, scale: f32, pw: u32, ph: u32) -> Vec<u8> {
+    let mut pm = Pixmap::new(pw, ph).unwrap();
+    let ink_tile = tile(ink::INK, seed + 3, 0.22, 0.35);
+    let pink_tile = tile(ink::PINK, seed + 5, 0.55, 0.6);
+    fn shader(t: &Pixmap) -> tiny_skia::Shader<'_> { Pattern::new(t.as_ref(), SpreadMode::Repeat, FilterQuality::Nearest, 1.0, Transform::identity()) }
+    for l in letters {
+        let turn = Transform::from_scale(scale, scale).pre_concat(Transform::from_rotate_at(l.tilt, l.center.0, l.center.1));
+        // One more pass of the pen: the letter nudged and turned gently about its middle.
+        // The echo pass (n = 1) draws first in faint ink underneath so the primary outline
+        // (n = 0) stays crisp on top without triggering double-vision blur.
+        let pass = |n: i32, spread: f32, turn_deg: f32, jitter: f32| {
+            let d = size * spread * n as f32;
+            let dx = if n == 0 { 0.0 } else { d };
+            let dy = if n == 0 { 0.0 } else { -d * 0.3 };
+            turn.pre_translate(l.center.0, l.center.1)
+                .pre_concat(Transform::from_rotate(n as f32 * turn_deg - turn_deg))
+                .pre_scale(1.0 + n as f32 * 0.02 * jitter, 1.0 - n as f32 * 0.015 * jitter)
+                .pre_translate(-l.center.0 + dx, -l.center.1 + dy)
+        };
+        let pen_at = |alpha: u8| {
+            let mut p = Paint::default();
+            p.set_color_rgba8(ink::INK.0, ink::INK.1, ink::INK.2, alpha);
+            p.anti_alias = true;
+            p
+        };
+        let line = |w: f32| Stroke { width: w, line_cap: tiny_skia::LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+        match l.style {
+            Style::Sketch => {
+                // Soft pencil echo (24% ink) underneath a crisp Mansalva outline on top.
+                pm.stroke_path(&l.path, &pen_at(61), &line(size * 0.020), pass(1, 0.011, 0.9, 0.30), None);
+                pm.stroke_path(&l.path, &pen_at(255), &line(size * 0.026), pass(0, 0.011, 0.9, 0.30), None);
+            }
+            Style::Scribble => {
+                // Tight two-pass soft pencil echo (26% ink) instead of three full-ink passes.
+                pm.stroke_path(&l.path, &pen_at(66), &line(size * 0.028), pass(1, 0.011, 1.0, 0.35), None);
+                pm.stroke_path(&l.path, &pen_at(255), &line(size * 0.040), pass(0, 0.011, 1.0, 0.35), None);
+            }
+            Style::Fat | Style::Small => {
+                let paint = Paint { shader: shader(&ink_tile), anti_alias: true, ..Default::default() };
+                pm.fill_path(&l.path, &paint, FillRule::Winding, turn, None);
+            }
+            Style::Hollow => {
+                let off = turn.pre_translate(size * 0.05, size * 0.04);
+                let paint = Paint { shader: shader(&pink_tile), anti_alias: true, ..Default::default() };
+                pm.fill_path(&l.path, &paint, FillRule::Winding, off, None);
+                let st = Stroke { width: size * 0.05 * weight, line_join: LineJoin::Round, ..Default::default() };
+                pm.stroke_path(&l.path, &pen_at(255), &st, turn, None);
+            }
+        }
+    }
+    // Straight alpha out.
+    pm.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect()
 }
 
 /// `IrisLogo`: "IRiS", the doodle I, a little room, then a hollow R, a small i and a hollow S

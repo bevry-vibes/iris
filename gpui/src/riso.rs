@@ -98,6 +98,13 @@ pub fn frame_image_bgra(w: u32, h: u32, bgra: Vec<u8>) -> Img {
     img
 }
 
+/// Schedules a previously kept (memoized) `image`/`image_bgra` for atlas eviction on the
+/// window's next frame once its replacement has been drawn.
+pub fn retire_frame_image(img: Img) {
+    let win = CURRENT_WINDOW.get();
+    FRAME_PICTURES.with(|f| f.borrow_mut().entry(win).or_default().0.push(img));
+}
+
 /// At the start of a frame: drops this window's pictures from the frame before last, and drops
 /// any `PRINTS` entries evicted since this window's last frame from this window's atlas only.
 pub fn let_go_of_last_frame(window: &mut gpui::Window) {
@@ -231,6 +238,78 @@ pub fn screen_on(w: usize, h: usize, rgb: Rgb8, seed: i64, grid: f64, specks: f6
             lift += (tone.at(x, y) - 0.5) * 0.1;
             let lift = lift.clamp(0.0, 0.3);
             out[o] = (toward(rgb.0, paper.0, lift), toward(rgb.1, paper.1, lift), toward(rgb.2, paper.2, lift));
+        }
+    }
+    out
+}
+
+/// Same as `screen_on`, returning only the cells in `[rx0..rx1) × [ry0..ry1)` while preserving the
+/// exact same RNG stream and values as `screen_on(w, h, ...)`.
+#[allow(clippy::too_many_arguments)]
+pub fn screen_on_rect(
+    w: usize, h: usize, rgb: Rgb8, seed: i64, grid: f64, specks: f64, paper_base: Rgb8,
+    rx0: usize, ry0: usize, rx1: usize, ry1: usize,
+) -> Vec<Rgb8> {
+    let (w, h) = (w.max(1), h.max(1));
+    let (rx0, ry0) = (rx0.min(w), ry0.min(h));
+    let (rx1, ry1) = (rx1.clamp(rx0, w), ry1.clamp(ry0, h));
+    let (rw, rh) = (rx1 - rx0, ry1 - ry0);
+    if rw == 0 || rh == 0 {
+        return Vec::new();
+    }
+    let mut rng = Rng::new(seed);
+    struct Noise {
+        cell: usize,
+        gw: usize,
+        lattice: Vec<f64>,
+    }
+    impl Noise {
+        fn new(cell: usize, w: usize, h: usize, rng: &mut Rng) -> Noise {
+            let gw = w / cell + 2;
+            let lattice = (0..gw * (h / cell + 2)).map(|_| rng.next()).collect();
+            Noise { cell, gw, lattice }
+        }
+        #[inline(always)]
+        fn at(&self, x: usize, y: usize) -> f64 {
+            let smooth = |t: f64| t * t * (3.0 - 2.0 * t);
+            let (gx, gy) = (x / self.cell, y / self.cell);
+            let fx = smooth((x % self.cell) as f64 / self.cell as f64);
+            let fy = smooth((y % self.cell) as f64 / self.cell as f64);
+            let a = self.lattice[gy * self.gw + gx];
+            let b = self.lattice[gy * self.gw + gx + 1];
+            let c = self.lattice[(gy + 1) * self.gw + gx];
+            let d = self.lattice[(gy + 1) * self.gw + gx + 1];
+            let top = a + (b - a) * fx;
+            top + ((c + (d - c) * fx) - top) * fy
+        }
+    }
+    let dry = Noise::new(70, w, h, &mut rng);
+    let tone = Noise::new(46, w, h, &mut rng);
+    let paper = (paper_base.0 as f64, paper_base.1 as f64, paper_base.2 as f64);
+    let toward = |c: u8, p: f64, k: f64| (c as f64 + (p - c as f64) * k) as u8;
+    let sk = if specks < 1.0 { 0.45 } else { 1.0 };
+    let speck_rgb = (toward(rgb.0, paper.0, sk), toward(rgb.1, paper.1, sk), toward(rgb.2, paper.2, sk));
+    let mut out = vec![(0u8, 0u8, 0u8); rw * rh];
+    for y in 0..ry1 {
+        let in_y = y >= ry0;
+        let mut prev_speck = false;
+        let gy_lift = if y % 3 == 0 { 0.1 } else { 0.0 };
+        for x in 0..w {
+            let chance = (0.004 + 0.085 * (dry.at(x, y) - 0.58).max(0.0)) * specks;
+            if rng.next() < chance || (x > 0 && prev_speck && rng.next() < 0.35 * specks) {
+                if in_y && x >= rx0 && x < rx1 {
+                    out[(y - ry0) * rw + (x - rx0)] = speck_rgb;
+                }
+                prev_speck = true;
+                continue;
+            }
+            prev_speck = false;
+            if in_y && x >= rx0 && x < rx1 {
+                let mut lift = (gy_lift + if x % 3 == 0 { 0.07 } else { 0.0 }) * grid;
+                lift += (tone.at(x, y) - 0.5) * 0.1;
+                let lift = lift.clamp(0.0, 0.3);
+                out[(y - ry0) * rw + (x - rx0)] = (toward(rgb.0, paper.0, lift), toward(rgb.1, paper.1, lift), toward(rgb.2, paper.2, lift));
+            }
         }
     }
     out

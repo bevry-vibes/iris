@@ -108,6 +108,11 @@ pub struct Look<'a> {
     pub act: Option<crate::interact::Act>,
     /// Optional quiet update strip below the footer: `(lead_text, action_label, on_click)`.
     pub update_strip: Option<(String, String, crate::interact::Act)>,
+    /// Seconds since entering `Phase::Preparing` (`None` in static snapshots → beat 0 at rest).
+    pub preparing_elapsed: Option<f32>,
+    /// Leaving `Phase::Preparing` into `Phase::Generating(_)`: `(frozen_t, exit_elapsed_s)` for
+    /// a calm `150 ms` exit dissolve.
+    pub waking_exit: Option<(f32, f32)>,
 }
 
 #[cfg(feature = "tooling")]
@@ -161,16 +166,20 @@ fn fit_tones(raw_labels: &[&str], avail: f32) -> (Vec<String>, f32) {
     (shown, gap)
 }
 
-/// Truncates a single tone tab label on grapheme boundaries until `tone_tab_size(cand).0 <= max_w`.
+/// Cuts a tone tab's name in the middle on grapheme boundaries ("Pro…l", "Prof…al") until
+/// `tone_tab_size(cand).0 <= max_w`, so it keeps its ending as well as its start. The start keeps
+/// about two thirds of the letters; with fewer than 3 letters left it keeps only the start.
 fn cut_tab_label(label: &str, max_w: f32) -> String {
     if crate::parts::tone_tab_size(label).0 <= max_w {
         return label.to_string();
     }
     let gs: Vec<&str> = label.graphemes(true).collect();
     let mut best = String::from("…");
-    for k in 1..=gs.len() {
-        let prefix: String = gs[..k].concat();
-        let cand = format!("{}…", prefix.trim_end());
+    for kept in 1..gs.len() {
+        let tail = if kept >= 3 { kept / 3 } else { 0 };
+        let head: String = gs[..kept - tail].concat();
+        let end: String = gs[gs.len() - tail..].concat();
+        let cand = format!("{}…{}", head.trim_end(), end.trim_start());
         if crate::parts::tone_tab_size(&cand).0 <= max_w {
             best = cand;
         } else {
@@ -580,7 +589,7 @@ fn natural_height(p: &Panel) -> f32 {
     match &p.phase {
         Phase::Preparing => {
             let draft = display_draft(&p.original);
-            para_height(&[(draft.as_ref(), Ink::Plain)]) + 8.0 + 11.0 * MONO_LINE
+            para_height(&[(draft.as_ref(), Ink::Plain)])
         }
         // The draft holds the height while the answer streams in; an answer that runs past it
         // grows the paper a line at a time (Swift's `ZStack` is as tall as the taller of the two).
@@ -631,8 +640,9 @@ fn para_height(runs: &[(&str, Ink)]) -> f32 {
 /// Hashes `Done` text instead of cloning a 5 KB string into the key on every render frame.
 fn body_swap_key(p: &Panel, selected: usize) -> String {
     match &p.phase {
-        Phase::Preparing => format!("{selected}:prep"),
-        Phase::Generating(_) => format!("{selected}:gen"),
+        // Preparing and Generating both render the draft at the exact same height (the wait note
+        // lives in the footer), so sharing the key prevents a fake vertical jiggle when streaming begins.
+        Phase::Preparing | Phase::Generating(_) => format!("{selected}:gen"),
         Phase::Done(a) => {
             let mut h = DefaultHasher::new();
             a.text.hash(&mut h);
@@ -1452,9 +1462,7 @@ fn content_view(p: &Panel, scale: f32, visible: Option<(f32, f32)>) -> Div {
     match &p.phase {
         Phase::Preparing => {
             let draft = display_draft(&p.original);
-            div().flex().flex_col().gap(z(8.0))
-                .child(paragraph_view(&[(draft.as_ref(), Ink::Plain)], hue::I9, scale, visible))
-                .child(div().flex().flex_row().gap(z(6.0)).items_center().child(ink_dots(hue::I11, 4.0)).child(t("Loading the model…", caption(), hue::I11)))
+            paragraph_view(&[(draft.as_ref(), Ink::Plain)], hue::I9, scale, visible)
         }
         Phase::Generating(partial) => {
             let draft = display_draft(&p.original);
@@ -1468,7 +1476,7 @@ fn content_view(p: &Panel, scale: f32, visible: Option<(f32, f32)>) -> Div {
                 // for the first word; still in snapshots and under Reduce Motion.
                 let waiting = paragraph_view(&[(draft.as_ref(), Ink::Plain)], hue::I9, scale, visible);
                 if let Some(l) = crate::interact::get().filter(|l| l.view.is_some() && !l.reduce_motion && !crate::app::with_settings(|s| s.light_mode_active())) {
-                    let t = l.pulse_elapsed();
+                    let t = l.waiting_text_elapsed();
                     let wave = 0.5 + 0.5 * (std::f32::consts::PI * t / 0.8).cos();
                     waiting.opacity(0.45 + 0.55 * wave)
                 } else {
@@ -1593,8 +1601,15 @@ fn footer(p: &Panel, look: &Look) -> Div {
     // The button, fixed: the shared kit's `TactileButton`, pressing which does `look.act`.
     use crate::controls::{self, Button};
     let act = look.act.clone().unwrap_or_else(|| crate::interact::act(|_, _| {}));
-    let button: Option<(gpui::AnyElement, f32)> = match f.action {
-        Action::TryAgain => Some(controls::button(&Button::secondary("Try again").key_chip(&crate::keys::command_chip("R")).id("panel-action"), scale, act)),
+    let try_again = |keys: bool| {
+        let mut b = Button::secondary("Try again").id("panel-action");
+        if keys {
+            b = b.key_chip(&crate::keys::command_chip("R"));
+        }
+        controls::button(&b, scale, act.clone())
+    };
+    let mut button: Option<(gpui::AnyElement, f32)> = match f.action {
+        Action::TryAgain => Some(try_again(true)),
         Action::None => None,
         a => {
             let title = match a {
@@ -1608,14 +1623,29 @@ fn footer(p: &Panel, look: &Look) -> Div {
             if answered {
                 b = b.key_chip(&crate::keys::key("↵"));
             }
-            Some(controls::button(&b, scale, act))
+            Some(controls::button(&b, scale, act.clone()))
         }
     };
 
     // Tab's hint at the right when a failed check offers no Try again.
     let hint_w = key_hint_w(&crate::keys::key("⇥"), "Next tone");
-    let hint = f.next_tone && button.is_none();
-    let right_w = button.as_ref().map_or(0.0, |(_, w)| *w) + if hint { hint_w } else { 0.0 };
+    let mut hint = f.next_tone && button.is_none();
+    let right_of = |button: &Option<(gpui::AnyElement, f32)>, hint: bool| {
+        button.as_ref().map_or(0.0, |(_, w)| *w) + if hint { hint_w } else { 0.0 }
+    };
+    // A failed check's note is what says what went wrong, so it keeps its words: when it can't
+    // fit whole, the hint gives way first (Tab still works), then Try again's keys (they still
+    // work, and VoiceOver still says them).
+    if let Note::Problem(words) = &f.note {
+        let need = problem_note_w(words);
+        if hint && need > tw - right_of(&button, hint) - 20.0 {
+            hint = false;
+        }
+        if matches!(f.action, Action::TryAgain) && need > tw - right_of(&button, hint) - 20.0 {
+            button = Some(try_again(false));
+        }
+    }
+    let right_w = right_of(&button, hint);
 
     // The app: "into" (or "nothing to change in") and its name on tape.
     let app = f.app.as_ref().map(|label| {
@@ -1636,6 +1666,27 @@ fn footer(p: &Panel, look: &Look) -> Div {
     let mut note_tooltip: Option<String> = None;
     let fixed_note: Option<(Div, f32)> = match &f.note.clone() {
         Note::Copied => Some(done_note("copied", 20.0, scale)),
+        Note::Waking => {
+            let max_w = (tw - right_w - 24.0).max(0.0);
+            let still = match crate::interact::get() {
+                Some(l) if l.view.is_some() => l.reduce_motion || crate::app::with_settings(|s| s.light_mode_active()),
+                _ => look.preparing_elapsed.is_none(),
+            };
+            let (e, w) = crate::loading_note::note(look.preparing_elapsed, still, max_w, scale);
+            (w > 0.0).then_some((e, w))
+        }
+        Note::None => {
+            if let Some((frozen_t, exit_elapsed)) = look.waking_exit {
+                let max_w = (tw - right_w - 24.0).max(0.0);
+                let still = match crate::interact::get() {
+                    Some(l) if l.view.is_some() => l.reduce_motion || crate::app::with_settings(|s| s.light_mode_active()),
+                    _ => false,
+                };
+                crate::loading_note::exit_note(frozen_t, exit_elapsed, still, max_w, scale)
+            } else {
+                None
+            }
+        }
         Note::Retry(r) => {
             let mut chars = r.chars();
             let lower = match chars.next() {
@@ -1652,8 +1703,12 @@ fn footer(p: &Panel, look: &Look) -> Div {
         }
         Note::LooksGood => Some(looks_good(scale)),
         Note::Problem(words) => {
-            let max_w = (tw - right_w - 20.0).max(120.0);
-            Some(problem_note_fit(words, max_w, scale))
+            let max_w = (tw - right_w - 20.0).max(0.0);
+            let (e, w, was_cut) = problem_note_fit(words, max_w, scale);
+            if was_cut {
+                note_tooltip = Some(words.clone());
+            }
+            Some((e, w))
         }
         Note::Keys { next_tone, try_again } => {
             let next_w = key_hint_w(&crate::keys::key("⇥"), "Next tone");
@@ -1745,7 +1800,11 @@ fn footer(p: &Panel, look: &Look) -> Div {
 
     let mut r = div().flex().flex_row().items_center().gap(z(12.0)).px(z(16.0)).py(z(10.0)).w(z(pw));
     if let Some((e, _)) = fixed_note {
-        let mut el = div().id("note").role(Role::Label).aria_label(note_words(&f.note)).child(e);
+        let mut el = if matches!(f.note, Note::None) {
+            div().id("note-exit").child(e)
+        } else {
+            div().id("note").role(Role::Label).aria_label(note_words(&f.note)).child(e)
+        };
         if let Some(tip) = note_tooltip {
             el = el.tooltip(move |_, cx| crate::parts::tooltip_view(tip.clone(), cx));
         }
@@ -1880,7 +1939,7 @@ fn spoken(p: &Panel) -> String {
     match &p.phase {
         Phase::Done(a) => a.text.clone(),
         Phase::Generating(_) => if p.fix_selected() { "Checking…".into() } else { "Writing…".into() },
-        Phase::Preparing => "Loading the model…".into(),
+        Phase::Preparing => p.original.clone(),
         Phase::Failed(_) => p.original.clone(),
     }
 }
@@ -1889,6 +1948,7 @@ fn spoken(p: &Panel) -> String {
 fn note_words(n: &Note) -> String {
     match n {
         Note::Copied => "copied".into(),
+        Note::Waking => crate::loading_note::VOICEOVER.into(),
         Note::Retry(r) => r.clone(),
         Note::LooksGood => "Looks good, nothing to fix".into(),
         Note::Problem(words) => format!("{words}. Your text wasn't changed."),
@@ -1954,11 +2014,11 @@ mod tests {
         assert!(super::paper_guess(&long, 1080.0) <= 540.0 + 1e-3);
         super::set_max_body(f32::INFINITY);
 
-        // Preparing adds the "Loading the model…" row below the draft.
+        // Preparing is as tall as its draft: the wait is told in the footer.
         p.phase = Phase::Failed(crate::model::Failure { note: "oops".into(), can_retry: true });
         let h_draft = body_height(&p);
         p.phase = Phase::Preparing;
-        assert!(body_height(&p) > h_draft + 15.0);
+        assert!((body_height(&p) - h_draft).abs() < 1e-3);
 
         // Translated Done adds the "You wrote:" caption below the plain answer.
         p.phase = Phase::Done(Answer::fix(&p.original, "Looks good.", Some(Verdict::Unchanged), false));
@@ -1979,8 +2039,35 @@ mod tests {
 
         // Switching tone or finishing to Done changes the key.
         assert_ne!(k1, body_swap_key(&p, 2));
+        // Leaving Preparing into Generating("") keeps the same key so the draft never jiggles.
+        p.phase = Phase::Preparing;
+        assert_eq!(body_swap_key(&p, 1), k0);
         p.phase = Phase::Done(Answer::tone(&p.original, "Hi, I've reviewed the PR.", false));
         assert_ne!(k1, body_swap_key(&p, 1));
+    }
+
+    #[test]
+    fn preparing_footer_precedence_and_voiceover() {
+        let mut p = crate::opening::panel_state();
+        p.phase = Phase::Preparing;
+        assert_eq!(p.footer().note, crate::model::Note::Waking);
+        assert_eq!(super::spoken(&p), p.original);
+        assert_eq!(super::note_words(&crate::model::Note::Waking), crate::loading_note::VOICEOVER);
+
+        // Copied and Retry retain priority over Waking.
+        p.retry_note = Some("Came out the same".into());
+        assert_eq!(p.footer().note, crate::model::Note::Retry("Came out the same".into()));
+        p.copied = true;
+        assert_eq!(p.footer().note, crate::model::Note::Copied);
+
+        // Empty and 1-char drafts stay finite and non-negative in Preparing.
+        p.copied = false;
+        p.retry_note = None;
+        for draft in ["", "J", "👩🏽‍💻 Đặng Thị Ngọc Hân نور الهدى 王秀英"] {
+            p.original = draft.into();
+            let h = body_height(&p);
+            assert!(h.is_finite() && h >= 0.0, "draft={draft:?} -> h={h}");
+        }
     }
 
     #[test]

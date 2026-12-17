@@ -1,8 +1,8 @@
 //! The menu bar flower (`MenuBarIcon`) and, on the Mac, the status item that shows it.
 //!
 //! The mark is the logo's iris coloured in with a crayon: three petals scribbled in level
-//! strokes over a pink plate printed up-left, a stem and a quick leaf. Windows always uses
-//! white ink. On the Mac the mark follows the menu bar appearance.
+//! strokes over a pink plate printed up-left, a stem and a quick leaf. Both macOS and Windows
+//! always use white ink over a soft pink backing so the mark stays crisp on dark and light bars.
 
 use tiny_skia::{LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform, FillRule};
 
@@ -56,26 +56,40 @@ fn draw_mark_pixmap(w: u32, h: u32, t: Transform, dark: bool, hatch_width: f32) 
     pm
 }
 
-/// One white-ink flower for both Windows themes. Extend the pink backing around the
-/// petals and behind the stem so the white strokes stay visible in a white tray.
-#[cfg(windows)]
-pub fn tray_rgba(px: u32) -> Vec<u8> {
+/// One white-ink flower for both macOS and Windows menu bars / trays. Extends the pink
+/// backing around the petals and behind the stem and leaf so the white strokes stay crisp
+/// on light and dark bars alike.
+#[cfg(any(target_os = "macos", windows, test))]
+fn draw_white_mark_pixmap(px: u32) -> Pixmap {
+    // Fit the 18pt mark plus its pink backing (y ∈ [0.24, 18.78]) cleanly inside [0, 18]
+    // so the stem's rounded pink cap never clips flat at the bottom edge.
     let scale = px as f32 / 18.0;
-    let t = Transform::from_scale(scale, scale);
+    let t = Transform::from_scale(scale, scale)
+        .pre_translate(0.72, 0.25)
+        .pre_scale(0.92, 0.92);
     let mut pm = draw_mark_pixmap(px, px, t, true, 0.7);
     let mut pink = Paint::default();
     let (r, g, b) = crate::riso::ink::PINK;
     pink.set_color_rgba8(r, g, b, 255);
+    pink.anti_alias = true;
     pink.blend_mode = tiny_skia::BlendMode::DestinationOver;
     let mut stroke = Stroke { width: 1.55, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
     for plate in PLATES {
-        pm.stroke_path(&smooth(plate, true), &pink, &stroke, t, None);
+        let path = smooth(plate, true);
+        pm.fill_path(&path, &pink, FillRule::Winding, t, None);
+        pm.stroke_path(&path, &pink, &stroke, t, None);
     }
     stroke.width = 2.75;
     for line in [STEM, LEAF] {
         pm.stroke_path(&smooth(line, false), &pink, &stroke, t, None);
     }
-    let mut out = pm.take();
+    pm
+}
+
+/// Un-premultiplied RGBA bytes of the white-and-pink flower for the Windows tray icon.
+#[cfg(windows)]
+pub fn tray_rgba(px: u32) -> Vec<u8> {
+    let mut out = draw_white_mark_pixmap(px).take();
     for p in out.chunks_exact_mut(4) {
         let a = p[3] as u32;
         if a > 0 && a < 255 {
@@ -214,46 +228,27 @@ mod mac {
         let Some(mtm) = MainThreadMarker::new() else { return };
         ON_CLICK.with(|c| *c.borrow_mut() = Some(on_click));
         let _ = NSApplication::sharedApplication(mtm);
-        // Both inks made once; the image picks one each time the bar draws it, from the bar's own
-        // appearance (`NSAppearance.currentDrawing()`), as a template image would. Iris itself is
-        // always light, so the app's appearance can't say which the bar is.
+        // Always white ink over the pink backing (matching Windows): Iris forces
+        // `NSApp.appearance = .aqua` so its windows stay light paper, and a pink-backed
+        // white flower reads crisply on both dark and light macOS menu bars.
         // Direct premultiplied RGBA -> CGImage -> NSImage: zero PNG encode/decode at boot.
-        let make = |dark: bool| -> Option<Retained<NSImage>> {
-            use foreign_types::ForeignType;
-            let px = 36u32;
-            let pm = super::draw_mark_pixmap(px, px, tiny_skia::Transform::from_scale(2.0, 2.0), dark, 0.7);
-            let space = core_graphics::color_space::CGColorSpace::create_device_rgb();
-            let mut ctx = core_graphics::context::CGContext::create_bitmap_context(
-                None,
-                px as usize,
-                px as usize,
-                8,
-                px as usize * 4,
-                &space,
-                core_graphics::base::kCGImageAlphaPremultipliedLast,
-            );
-            ctx.data().copy_from_slice(pm.data());
-            let cg = ctx.create_image()?;
-            let image: Retained<NSImage> = unsafe {
-                msg_send![mtm.alloc::<NSImage>(), initWithCGImage: cg.as_ptr() as *const objc2_core_graphics::CGImage, size: NSSize::new(18.0, 18.0)]
-            };
-            Some(image)
-        };
-        let (Some(light), Some(dark)) = (make(false), make(true)) else { return };
-        let draw = block2::RcBlock::new(move |rect: objc2_foundation::NSRect| -> objc2::runtime::Bool {
-            unsafe {
-                let class = objc2::runtime::AnyClass::get(c"NSAppearance").unwrap();
-                let current: *mut AnyObject = msg_send![class, currentDrawingAppearance];
-                let names = objc2_foundation::NSArray::from_retained_slice(&[NSString::from_str("NSAppearanceNameDarkAqua"), NSString::from_str("NSAppearanceNameAqua")]);
-                let best: *mut NSString = if current.is_null() { std::ptr::null_mut() } else { msg_send![current, bestMatchFromAppearancesWithNames: &*names] };
-                let is_dark = !best.is_null() && (*best).to_string().contains("Dark");
-                let pick = if is_dark { &dark } else { &light };
-                let _: () = msg_send![&**pick, drawInRect: rect];
-            }
-            objc2::runtime::Bool::YES
-        });
+        use foreign_types::ForeignType;
+        let px = 36u32;
+        let pm = super::draw_white_mark_pixmap(px);
+        let space = core_graphics::color_space::CGColorSpace::create_device_rgb();
+        let mut ctx = core_graphics::context::CGContext::create_bitmap_context(
+            None,
+            px as usize,
+            px as usize,
+            8,
+            px as usize * 4,
+            &space,
+            core_graphics::base::kCGImageAlphaPremultipliedLast,
+        );
+        ctx.data().copy_from_slice(pm.data());
+        let Some(cg) = ctx.create_image() else { return };
         let image: Retained<NSImage> = unsafe {
-            msg_send![<NSImage as objc2::ClassType>::class(), imageWithSize: NSSize::new(18.0, 18.0), flipped: false, drawingHandler: &*draw]
+            msg_send![mtm.alloc::<NSImage>(), initWithCGImage: cg.as_ptr() as *const objc2_core_graphics::CGImage, size: NSSize::new(18.0, 18.0)]
         };
         image.setTemplate(false);
         image.setAccessibilityDescription(Some(&NSString::from_str("Iris")));
@@ -392,4 +387,55 @@ pub fn set_visible(_visible: bool) {}
 #[allow(dead_code)]
 pub fn is_visible() -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draw_white_mark_pixmap;
+
+    #[test]
+    fn menu_bar_flower_always_uses_white_ink_and_pink_backing() {
+        let pm = draw_white_mark_pixmap(36);
+        assert_eq!((pm.width(), pm.height()), (36, 36));
+        let (pr, pg, pb) = crate::riso::ink::PINK;
+        let mut white_px = 0usize;
+        let mut pink_px = 0usize;
+        let mut dark_ink_px = 0usize;
+        for px in pm.data().chunks_exact(4) {
+            let [r, g, b, a] = [px[0], px[1], px[2], px[3]];
+            if a == 255 {
+                if r >= 250 && g >= 250 && b >= 250 {
+                    white_px += 1;
+                } else if r.abs_diff(pr) <= 2 && g.abs_diff(pg) <= 2 && b.abs_diff(pb) <= 2 {
+                    pink_px += 1;
+                } else if r < 80 && g < 80 && b < 80 {
+                    dark_ink_px += 1;
+                }
+            }
+        }
+        assert!(white_px > 40, "expected crisp white crayon strokes, got {white_px} white px");
+        assert!(pink_px > 100, "expected pink plate + backing, got {pink_px} pink px");
+        assert_eq!(dark_ink_px, 0, "menu bar mark must never draw dark/black ink");
+        // Stem region (bottom quarter, near center x=18) must carry both white ink and pink backing.
+        let mut stem_white = 0usize;
+        let mut stem_pink = 0usize;
+        for y in 26..35 {
+            for x in 13..24 {
+                let i = ((y * 36 + x) * 4) as usize;
+                let [r, g, b, a] = [pm.data()[i], pm.data()[i + 1], pm.data()[i + 2], pm.data()[i + 3]];
+                if a == 255 && r >= 250 && g >= 250 && b >= 250 {
+                    stem_white += 1;
+                } else if a >= 200 && r > b && r > g {
+                    stem_pink += 1;
+                }
+            }
+        }
+        assert!(stem_white > 5, "expected white stem pixels, got {stem_white}");
+        assert!(stem_pink > 10, "expected pink backing around stem for light menu bar contrast, got {stem_pink}");
+        // Bottom row must not clip opaque pixels flat at the canvas edge.
+        let bottom_opaque = (0..36)
+            .filter(|&x| pm.data()[((35 * 36 + x) * 4 + 3) as usize] == 255)
+            .count();
+        assert_eq!(bottom_opaque, 0, "stem pink backing must not clip flat at row 35");
+    }
 }

@@ -17,12 +17,175 @@ use crate::slip::{self, Engine, Slip, rows};
 pub fn build(name: &str, at: f64, scale: f32, paper_h: &Rc<Cell<f32>>) -> Option<AnyElement> {
     Some(match name {
         "opening-full" | "opening-quick" | "opening-away" => {
-            let look = panel::Look { scale, icon: &crate::app_icon, pick: None, act: None, update_strip: None };
+            let look = panel::Look { scale, icon: &crate::app_icon, pick: None, act: None, update_strip: None, preparing_elapsed: None, waking_exit: None };
             let script = match name { "opening-quick" => opening::QUICK, "opening-away" => opening::AWAY, _ => opening::FULL };
             let (w, h, rgba) = opening::rig_rgba(at, &script, scale);
             let rig = riso::image(w, h, rgba);
             let shown = opening::panel_state();
             opening::scene(at, &script, &shown, &look, paper_h.get(), paper_h.clone(), Some(&rig)).into_any_element()
+        }
+        // `loading-beats-<width>`: all 4 waking beats stacked on one sheet at `<width>` pt.
+        #[cfg(feature = "tooling")]
+        _ if name.starts_with("loading-beats-") => {
+            let pw: f32 = name["loading-beats-".len()..].parse().ok()?;
+            panel::set_width(pw);
+            let mut c = div().flex().flex_col().gap(px(22.0)).p(px(26.0)).size_full().bg(crate::riso::col(crate::riso::hue::GROUND));
+            for b in 0..4 {
+                // Settled mid-beat hold (`b * BEAT_DUR + 1.35`, past the 0.90 s handoff) shows
+                // each beat cleanly at rest; beat 0 uses `None` for the exact snapshot rest frame.
+                let t = if b == 0 { None } else { Some(b as f32 * crate::loading_note::BEAT_DUR + 1.35) };
+                let look = panel::Look { scale, icon: &crate::app_icon, pick: None, act: None, update_strip: None, preparing_elapsed: t, waking_exit: None };
+                let mut p = opening::panel_state();
+                p.original = "hey, i have checked the PR and its look fine but one thing need to change before merge @lead".into();
+                p.phase = crate::model::Phase::Preparing;
+                c = c.child(panel::panel(&p, &look));
+            }
+            c.into_any_element()
+        }
+        // `loading-at`: live animated frame at `--at <seconds>` (use `loading-at-<width>` to override width).
+        #[cfg(feature = "tooling")]
+        _ if name == "loading-at" || name.starts_with("loading-at-") => {
+            let pw: f32 = name.strip_prefix("loading-at-").and_then(|s| s.parse().ok()).unwrap_or(panel::WIDTH);
+            panel::set_width(pw);
+            let look = panel::Look { scale, icon: &crate::app_icon, pick: None, act: None, update_strip: None, preparing_elapsed: Some(at as f32), waking_exit: None };
+            let mut p = opening::panel_state();
+            p.original = "hey, i have checked the PR and its look fine but one thing need to change before merge @lead".into();
+            p.phase = crate::model::Phase::Preparing;
+            div().p(px(26.0)).size_full().bg(crate::riso::col(crate::riso::hue::GROUND)).child(panel::panel(&p, &look)).into_any_element()
+        }
+        // `note-break-<demo|worst|empty|one>`: the failed-check note (red "?" and brush words)
+        // fed through the panel model as the brain sends it. `worst` is the longest real notes
+        // (Windows wording) on the narrow panels Windows scaling makes, beside Try again or Next
+        // tone; `empty` is the wire's default when a note is missing; `one` has a single tone,
+        // so no Next tone hint. Run with `IRIS_PLATFORM=windows` for Ctrl+R.
+        #[cfg(feature = "tooling")]
+        _ if name.starts_with("note-break-") => {
+            let need_first = "i need my model first. open setup from the iris icon by the clock";
+            let rows: Vec<(f32, &str, bool, usize)> = match &name["note-break-".len()..] {
+                "demo" => vec![
+                    (panel::WIDTH, "ran out of time. one more go?", true, 5),
+                    (panel::WIDTH, "too short. give me a sentence", false, 5),
+                    (panel::WIDTH, "no room for my model on this mac", false, 5),
+                ],
+                "worst" => vec![
+                    (panel::WIDTH, need_first, false, 5),
+                    (590.0, "couldn't make sense of this. one more go?", true, 5),
+                    (440.0, "that's a lot. select a part and call me again", false, 5),
+                    (panel::MIN_WIDTH, "no room for my model on this pc", false, 5),
+                    (panel::MIN_WIDTH, "dropped a name or link. one more go?", true, 5),
+                ],
+                "empty" => vec![(panel::WIDTH, "", true, 5), (panel::WIDTH, "", false, 5)],
+                "one" => vec![(590.0, need_first, false, 1), (panel::MIN_WIDTH, "too short. give me a sentence", false, 1)],
+                _ => return None,
+            };
+            let mut col = div().flex().flex_col().gap(px(16.0)).p(px(24.0)).size_full().bg(crate::riso::col(crate::riso::hue::GROUND));
+            for (w, note, can_retry, tones) in rows {
+                panel::set_width(w);
+                let p = crate::model::Panel {
+                    tones: crate::model::TONES.iter().take(tones).map(|t| t.to_string()).collect(),
+                    // Through the wire's reading, as the brain's notes come.
+                    phase: crate::model::Phase::Failed(crate::model::Failure { note: crate::brain::note_or_catch_all(Some(note.to_string()), can_retry).into(), can_retry }),
+                    ..opening::panel_state()
+                };
+                let look = panel::Look { scale, icon: &crate::app_icon, pick: None, act: None, update_strip: None, preparing_elapsed: None, waking_exit: None };
+                col = col.child(panel::panel(&p, &look));
+            }
+            panel::set_width(panel::WIDTH);
+            col.into_any_element()
+        }
+        // `loading-break-ui`: worst-case stress sheet for the waking footer across widths, tones,
+        // update strip, scripts, empty/1-char/long scrolling drafts, and exit dissolve.
+        #[cfg(feature = "tooling")]
+        "loading-break-ui" => {
+            let noop = crate::interact::act(|_, _| {});
+            let mut col = div().flex().flex_col().gap(px(20.0)).p(px(24.0)).size_full().bg(crate::riso::col(crate::riso::hue::GROUND));
+
+            // 1. 620 pt · multi-script + unbreakable URL + 6 long custom tones + update strip + Beat 3
+            panel::set_width(panel::WIDTH);
+            panel::set_max_body(138.0);
+            let p1 = crate::model::Panel {
+                original: "Đặng Thị Ngọc Hân 👩🏽‍💻 نور الهدى عبد الرحمن 王秀英 bartholomew.fitzgerald@northwind-industries-holdings.example.com https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved\n\n".repeat(4),
+                tones: vec![
+                    "Fix".into(),
+                    "Senior Product Design Engineer".into(),
+                    "Benachrichtigungseinstellungen".into(),
+                    "Paramètres de confidentialité".into(),
+                    "Friendly".into(),
+                    "Clearer".into(),
+                ],
+                selected: 1,
+                phase: crate::model::Phase::Preparing,
+                ..opening::panel_state()
+            };
+            let t_panel = if at > 0.0 { at as f32 } else { 7.4 };
+            let l1 = panel::Look {
+                scale,
+                icon: &crate::app_icon,
+                pick: None,
+                act: None,
+                update_strip: Some(("Update needed".into(), "Install".into(), noop.clone())),
+                preparing_elapsed: Some(t_panel),
+                waking_exit: None,
+            };
+            col = col.child(panel::panel(&p1, &l1));
+            panel::set_max_body(f32::INFINITY);
+
+            // 2. 340 pt borderline narrow (Beat 3 falls back cleanly to HONEST/earlier beat) + Writing…
+            panel::set_width(340.0);
+            let p2 = crate::model::Panel {
+                original: "J".into(),
+                selected: 1,
+                phase: crate::model::Phase::Preparing,
+                ..opening::panel_state()
+            };
+            let l2 = panel::Look {
+                scale,
+                icon: &crate::app_icon,
+                pick: None,
+                act: None,
+                update_strip: Some(("Update ready".into(), "Install".into(), noop.clone())),
+                preparing_elapsed: Some(7.4),
+                waking_exit: None,
+            };
+            col = col.child(panel::panel(&p2, &l2));
+
+            // 3. 280 pt minimum width + empty draft "" + Writing… + update strip
+            panel::set_width(panel::MIN_WIDTH);
+            let p3 = crate::model::Panel {
+                original: String::new(),
+                selected: 1,
+                phase: crate::model::Phase::Preparing,
+                ..opening::panel_state()
+            };
+            let l3 = panel::Look {
+                scale,
+                icon: &crate::app_icon,
+                pick: None,
+                act: None,
+                update_strip: Some(("Update needed".into(), "Install".into(), noop)),
+                preparing_elapsed: Some(7.4),
+                waking_exit: None,
+            };
+            col = col.child(panel::panel(&p3, &l3));
+
+            // 4. 620 pt · waking exit dissolve mid-fade (Phase::Generating("") with waking_exit at 65 ms)
+            panel::set_width(panel::WIDTH);
+            let p4 = crate::model::Panel {
+                original: "hey, i have checked the PR and its look fine".into(),
+                phase: crate::model::Phase::Generating(String::new()),
+                ..opening::panel_state()
+            };
+            let l4 = panel::Look {
+                scale,
+                icon: &crate::app_icon,
+                pick: None,
+                act: None,
+                update_strip: None,
+                preparing_elapsed: None,
+                waking_exit: Some((7.4, 0.065)),
+            };
+            col = col.child(panel::panel(&p4, &l4));
+            col.into_any_element()
         }
         "slips" => slips_sheet(scale).into_any_element(),
         "toasts" => crate::toast::sheet(scale).into_any_element(),
@@ -143,9 +306,10 @@ pub fn build(name: &str, at: f64, scale: f32, paper_h: &Rc<Cell<f32>>) -> Option
                     progress: Some(0.54),
                 }),
             };
+            let t = if at > 0.0 { 1000.001 + at } else { 1000.0 };
             div().size_full().bg(crate::riso::col(crate::riso::hue::GROUND))
                 .flex().items_center().justify_center().p(px(20.0))
-                .child(slip::slip(&st, 1000.0, scale)).into_any_element()
+                .child(slip::slip(&st, t, scale)).into_any_element()
         }
         "slip-updates-failed" => {
             let st = Slip {
@@ -195,6 +359,9 @@ pub fn build(name: &str, at: f64, scale: f32, paper_h: &Rc<Cell<f32>>) -> Option
             let mut v = crate::settings::Values::default();
             v.update_check = Some(crate::pages::updates::Check::Updating);
             v.update_progress = Some(0.54);
+            if at > 0.0 {
+                v.garden_t = 1000.001 + at;
+            }
             crate::settings::window(page, &v, height, &crate::settings::Ctx { scale }).into_any_element()
         }
         "settings-updates-failed" => {
@@ -212,6 +379,140 @@ pub fn build(name: &str, at: f64, scale: f32, paper_h: &Rc<Cell<f32>>) -> Option
             v.shortcut_taken = true;
             crate::settings::window(page, &v, height, &crate::settings::Ctx { scale }).into_any_element()
         }
+        // Dev-only `$break-ui` stress scenes for the unified update garden across Settings › Updates
+        // (`window_live` at 680/940/1440) and the Menu Bar `← back` updating sub-page (220/286 pt).
+        #[cfg(feature = "tooling")]
+        "updates-break-ui-settings" => {
+            let press = |_: crate::settings::Page| -> Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)> { Box::new(|_, _, _| {}) };
+            let turn = crate::settings::Turn { press: &press };
+            let scroll = gpui::ScrollHandle::new();
+            let make_win = |vw: f32, v: crate::settings::Values| {
+                div().w(px(vw)).h(px(470.0)).overflow_hidden().child(
+                    crate::settings::window_live(crate::settings::Page::Updates, &v, &turn, (vw, 470.0), Some(&scroll), None, &crate::settings::Ctx { scale }),
+                )
+            };
+            // 1. 680 pt minimum width · 0% download (total: None) + Cancel button + live t
+            let mut v1 = crate::settings::Values::default();
+            v1.install_phase = Some(crate::update_install::InstallPhase::Downloading {
+                target: "0.9.16".into(),
+                downloaded: 0,
+                total: None,
+                staged_only: false,
+            });
+            v1.garden_t = 1001.4;
+            // 2. 680 pt minimum width · 99% WaitingSafeToQuit with long multi-script + URL reason (full bloom + 6 butterflies)
+            let mut v2 = crate::settings::Values::default();
+            v2.install_phase = Some(crate::update_install::InstallPhase::WaitingSafeToQuit {
+                target: "0.9.16".into(),
+                reason: "Waiting until Aleksandra Wiśniewska-Kowalczyk finishes editing https://example.com/workspaces/northwind-holdings/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved (Đặng Thị Ngọc Hân 👩🏽‍💻 نور الهدى 王秀英)".into(),
+            });
+            v2.garden_t = 1002.6;
+            // 3. 680 pt minimum width · huge 999.9 of 1024.0 MB (98%) + Cancel + live ticker
+            let mut v3 = crate::settings::Values::default();
+            v3.install_phase = Some(crate::update_install::InstallPhase::Downloading {
+                target: "0.9.16".into(),
+                downloaded: 999_900_000,
+                total: Some(1_024_000_000),
+                staged_only: false,
+            });
+            v3.garden_t = 1003.2;
+            // 4. 940 pt · Check::Updating with NaN progress (adversarial non-finite progress test!)
+            let mut v4 = crate::settings::Values::default();
+            v4.update_check = Some(crate::pages::updates::Check::Updating);
+            v4.update_progress = Some(f64::NAN);
+            v4.garden_t = 1002.0;
+
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(20.0))
+                .p(px(20.0))
+                .size_full()
+                .bg(crate::riso::col(crate::riso::hue::GROUND))
+                .child(div().flex().flex_row().gap(px(20.0)).child(make_win(680.0, v1)).child(make_win(680.0, v2)))
+                .child(div().flex().flex_row().gap(px(20.0)).child(make_win(680.0, v3)).child(make_win(940.0, v4)))
+                .into_any_element()
+        }
+        #[cfg(feature = "tooling")]
+        "updates-break-ui-slip" => {
+            let make_slip = |max_w: f32, page: Page, t: f64| {
+                crate::slip::set_max_width(max_w);
+                let st = Slip {
+                    engine: Engine::Ready,
+                    groups: slip::rows_for_engine(false, true, Engine::Ready, None),
+                    highlighted: None,
+                    busy: vec![],
+                    setup_line: None,
+                    setup_garden: None,
+                    update_line: None,
+                    problem_line: None,
+                    updating: page.progress,
+                    page: Some(page),
+                };
+                let el = slip::slip(&st, t, scale);
+                crate::slip::set_max_width(crate::slip::MAX_WIDTH);
+                el
+            };
+            // 1. 220 pt minimum slip width · 0% download + Cancel button
+            let s1 = make_slip(220.0, Page {
+                title: "Updating".into(),
+                lead: "Starting download…".into(),
+                outcome: Outcome::Updating,
+                changes: vec![],
+                button: Some("Cancel"),
+                warning: false,
+                progress: Some(0.02),
+            }, 1001.4);
+            // 2. 220 pt minimum slip width · 99% full-bloom + 6 butterflies + long unbreakable URL / CJK / RTL lead
+            let s2 = make_slip(220.0, Page {
+                title: "Updating".into(),
+                lead: "Waiting until Đặng Thị Ngọc Hân finishes https://example.com/workspaces/northwind-industries-holdings/docs/9f8e7d6c5b4a?tab=comments نور الهدى 王秀英".into(),
+                outcome: Outcome::Updating,
+                changes: vec![],
+                button: None,
+                warning: false,
+                progress: Some(0.99),
+            }, 1002.6);
+            // 3. 286 pt default width · empty lead "" + 100% progress + Cancel button
+            let s3 = make_slip(286.0, Page {
+                title: "Updating".into(),
+                lead: "".into(),
+                outcome: Outcome::Updating,
+                changes: vec![],
+                button: Some("Cancel"),
+                warning: false,
+                progress: Some(1.0),
+            }, 1002.0);
+            // 4. 286 pt default width · NaN progress + indeterminate None progress
+            let s4 = make_slip(286.0, Page {
+                title: "Updating".into(),
+                lead: "999.9 of 1024.0 MB".into(),
+                outcome: Outcome::Updating,
+                changes: vec![],
+                button: Some("Cancel"),
+                warning: false,
+                progress: Some(f64::NAN),
+            }, 1003.1);
+            let s5 = make_slip(286.0, Page {
+                title: "The new Iris is ready".into(),
+                lead: "Finish your current message, then Iris will reopen.".into(),
+                outcome: Outcome::Updating,
+                changes: vec![],
+                button: None,
+                warning: false,
+                progress: None,
+            }, 1002.0);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(24.0))
+                .p(px(24.0))
+                .size_full()
+                .bg(crate::riso::col(crate::riso::hue::GROUND))
+                .child(div().flex().flex_row().gap(px(24.0)).items_start().child(s1).child(s2).child(s3))
+                .child(div().flex().flex_row().gap(px(24.0)).items_start().child(s4).child(s5))
+                .into_any_element()
+        }
         "settings-updates-downloading" => {
             let page = crate::settings::Page::Updates;
             let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
@@ -222,7 +523,25 @@ pub fn build(name: &str, at: f64, scale: f32, paper_h: &Rc<Cell<f32>>) -> Option
                 total: Some(48_200_000),
                 staged_only: false,
             });
+            if at > 0.0 {
+                v.garden_t = 1000.001 + at;
+            }
             crate::settings::window(page, &v, height, &crate::settings::Ctx { scale }).into_any_element()
+        }
+        // General with the worst realistic values (`general_worst_case`), beside the demo's
+        // `settings-general` / `settings-live-general`: the whole page, or the live window at
+        // any `--size` (680 wide is the narrowest Settings goes).
+        "settings-general-worst" => {
+            let page = crate::settings::Page::General;
+            let height = crate::settings::asked_height().unwrap_or(page.snapshot_height() + 120.0);
+            crate::settings::window(page, &general_worst_case(), height, &crate::settings::Ctx { scale }).into_any_element()
+        }
+        "settings-live-general-worst" => {
+            let press = |_: crate::settings::Page| -> Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)> { Box::new(|_, _, _| {}) };
+            let turn = crate::settings::Turn { press: &press };
+            let viewport = crate::settings::asked_size().unwrap_or((crate::settings::WIDTH, crate::settings::TITLE_BAR + crate::settings::LIVE_H));
+            let scroll = gpui::ScrollHandle::new();
+            crate::settings::window_live(crate::settings::Page::General, &general_worst_case(), &turn, viewport, Some(&scroll), None, &crate::settings::Ctx { scale }).into_any_element()
         }
         // The live window (`settings::window_live`) as it opens, its page scrolled to the top:
         // `--size 940x768` (or any resized viewport, optionally `settings-live-<page>`).
@@ -363,6 +682,65 @@ pub fn build(name: &str, at: f64, scale: f32, paper_h: &Rc<Cell<f32>>) -> Option
             } else {
                 crate::settings::window(page, &v, height, &crate::settings::Ctx { scale }).into_any_element()
             }
+        }
+        // About's journal at a view (`settings-about-journal-0` closed … `-2`; `-1-flap` with the
+        // flap out), the page whole.
+        _ if name.starts_with("settings-about-journal-") => {
+            let rest = &name["settings-about-journal-".len()..];
+            // `turn-<from>-<to>-<percent>[-flap]`: a page caught partway through turning (with the flap out).
+            if let Some(t) = rest.strip_prefix("turn-") {
+                let n: Vec<usize> = t.split('-').filter_map(|x| x.parse().ok()).collect();
+                let [from, to, pct] = n[..] else { return None };
+                crate::pages::journal::show_turn(from, to, pct as f32 / 100.0, t.ends_with("-flap"));
+                let page = crate::settings::Page::About;
+                let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
+                return Some(crate::settings::window(page, &crate::settings::Values::default(), height, &crate::settings::Ctx { scale }).into_any_element());
+            }
+            // `swap-<percent>`: 02 with IRIS partway through being cut anew by a click.
+            if let Some(f) = rest.strip_prefix("swap-") {
+                crate::pages::journal::show_swap(f.parse::<f32>().ok()? / 100.0);
+                let page = crate::settings::Page::About;
+                let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
+                return Some(crate::settings::window(page, &crate::settings::Values::default(), height, &crate::settings::Ctx { scale }).into_any_element());
+            }
+            // `roll-<n>`: 02 with IRIS cut its `n`th way (as `n` clicks on it leave it).
+            if let Some(f) = rest.strip_prefix("roll-") {
+                crate::pages::journal::show_roll(f.parse().ok()?);
+                let page = crate::settings::Page::About;
+                let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
+                return Some(crate::settings::window(page, &crate::settings::Values::default(), height, &crate::settings::Ctx { scale }).into_any_element());
+            }
+            // `shine-<x>-<y>`: 02 with the pointer holding the light at x%, y% of its sticker.
+            if let Some(f) = rest.strip_prefix("shine-") {
+                let n: Vec<f32> = f.split('-').filter_map(|x| x.parse().ok()).collect();
+                let [x, y] = n[..] else { return None };
+                crate::pages::journal::show_shine(x / 100.0, y / 100.0);
+                let page = crate::settings::Page::About;
+                let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
+                return Some(crate::settings::window(page, &crate::settings::Values::default(), height, &crate::settings::Ctx { scale }).into_any_element());
+            }
+            // `sweep-<percent>`: 02 with the light partway over its foil sticker.
+            if let Some(f) = rest.strip_prefix("sweep-") {
+                crate::pages::journal::show_sweep(f.parse::<f32>().ok()? / 100.0);
+                let page = crate::settings::Page::About;
+                let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
+                return Some(crate::settings::window(page, &crate::settings::Values::default(), height, &crate::settings::Ctx { scale }).into_any_element());
+            }
+            // `fold-<view>-<percent>-<out|in>`: the flap caught partway through folding.
+            if let Some(f) = rest.strip_prefix("fold-") {
+                let n: Vec<usize> = f.split('-').filter_map(|x| x.parse().ok()).collect();
+                let [view, pct] = n[..] else { return None };
+                crate::pages::journal::show_fold(view, pct as f32 / 100.0, f.ends_with("-out"));
+                let page = crate::settings::Page::About;
+                let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
+                return Some(crate::settings::window(page, &crate::settings::Values::default(), height, &crate::settings::Ctx { scale }).into_any_element());
+            }
+            let flap = rest.ends_with("-flap");
+            let view: usize = rest.trim_end_matches("-flap").parse().ok()?;
+            crate::pages::journal::show(view, flap);
+            let page = crate::settings::Page::About;
+            let height = crate::settings::asked_height().unwrap_or(page.snapshot_height());
+            crate::settings::window(page, &crate::settings::Values::default(), height, &crate::settings::Ctx { scale }).into_any_element()
         }
         // Each Settings page whole, as tall as `--size` asks (the Swift picture's height when it
         // doesn't say: `settings::Page::snapshot_height`).
@@ -512,4 +890,27 @@ fn app_menu_sheet(scale: f32) -> gpui::Div {
         .flex()
         .items_start()
         .child(snapshot_list(&items, None, Some(2), 240.0, scale))
+}
+
+/// Settings › General with the worst values a real person meets at once: starting in a custom
+/// tone at the 20-character cap (`ToneList::MAX_LABEL_CHARS`), Open at login refused with the
+/// longest message it can show, the menu bar icon hidden but held up by an urgent update, and
+/// the replace message off (so the undo-keys row fades).
+fn general_worst_case() -> crate::settings::Values {
+    let mut v = crate::settings::Values::default();
+    v.modes = vec![
+        ("fix".into(), "Fix".into()),
+        ("professional".into(), "Professional".into()),
+        ("custom-1".into(), "Weekly investor memo".into()),
+    ];
+    v.starts_in = 2;
+    v.placement = 2;
+    v.panel_when_clean = false;
+    v.answer_cache = 1;
+    v.notes = [false, true, true, false, true];
+    v.open_at_login = true;
+    v.login_problem = Some(crate::login_item::refused().into());
+    v.hide_menu_bar_icon = true;
+    v.flower_forced_visible = true;
+    v
 }

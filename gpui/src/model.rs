@@ -388,6 +388,8 @@ pub enum Note {
     Translated,
     BigRewrite,
     Keys { next_tone: bool, try_again: bool },
+    /// Model waking up, bottom left beside the disabled Checking… / Writing… button.
+    Waking,
     None,
 }
 
@@ -468,6 +470,8 @@ impl Panel {
             }
         } else if let Phase::Failed(f) = &self.phase {
             Note::Problem(f.note.to_string())
+        } else if matches!(self.phase, Phase::Preparing) {
+            Note::Waking
         } else {
             Note::None
         };
@@ -538,7 +542,7 @@ pub fn states() -> Vec<State> {
         s("Fix · after ⌘R, came out the same", Panel { retry_note: Some("Came out the same".into()), ..base(original, minor()) }),
         s("Fix · can only copy · copied", Panel { can_replace: false, copied: true, ..base(original, minor()) }),
         s("Fix · failed, can try again", base(original, Phase::Failed(TIMED_OUT))),
-        s("Fix · waking the model", base(original, Phase::Preparing)),
+        s("Fix · waking up", base(original, Phase::Preparing)),
         s("Fix · the model isn't on this Mac", base(original, Phase::Failed(NOT_DOWNLOADED))),
         s("Fix · failed, too long", base(original, Phase::Failed(TOO_LONG))),
         s(&format!("{tone} · writing"), toned(base(original, Phase::Generating("Hey @lead!".into())))),

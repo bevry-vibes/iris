@@ -126,6 +126,7 @@ pub fn menu(options: Vec<String>, selected: usize, icon: Option<&Img>, w: f32, p
 
 /// `menu` with its own id, for dropdowns that offer the same choices (one per app).
 pub fn menu_id(id: &str, options: Vec<String>, selected: usize, icon: Option<&Img>, w: f32, pick: impl Fn(usize, &mut App) + 'static) -> AnyElement {
+    let w = menu_fit_w(&options, icon.is_some(), w);
     let label = options.get(selected).cloned().unwrap_or_default();
     let l = live::get().unwrap_or_else(Live::still);
     let scale = l.scale;
@@ -150,6 +151,17 @@ pub fn menu_id(id: &str, options: Vec<String>, selected: usize, icon: Option<&Im
     });
     let el = el.child(live::bounds_marker(&l, &id));
     name(el, Role::ComboBox, &label).into_any_element()
+}
+
+/// How wide a dropdown draws: `min_w`, or wider so its longest choice (a tone named to the
+/// 20-character cap, say) fits whole between the well's left edge and the pink cap, never under it.
+pub fn menu_fit_w(options: &[String], icon: bool, min_w: f32) -> f32 {
+    let cap = 32.0 - 8.0;
+    // `oat_dropdown_face`: left pad, the icon and its gap, the value, a gap, then the pink cap
+    // (the chevron sits on it) and the paper right of it.
+    let chrome = 10.0 + if icon { 20.0 - 2.0 + 8.0 } else { 0.0 } + 8.0 + cap + 4.0;
+    let longest = options.iter().map(|o| kit::mono_w(o, 12.5, -0.12)).fold(0.0, f32::max);
+    min_w.max((longest + chrome).ceil())
 }
 
 /// Draws the dropdown's trigger (used by live `menu_id` and static `--scene dropdowns`): the text
@@ -557,17 +569,24 @@ const SECONDARY_PINK: Rgb8 = (246, 184, 207);
 const SECONDARY_PINK_HOT: Rgb8 = (244, 164, 194);
 
 /// The secondary's stroke, `w`×`h`: the primary's own brush (`Face.brush`), one pass in pale pink
-/// instead of two in espresso: same blunt landing, ragged lift and dry streaks, less ink. Paper
-/// under it, so the streaks show paper on the sky band too. `active` (hovered, its menu open):
-/// the stroke runs drier and deeper. Can't act: the same stroke in warm grey. Any button that
-/// stands second to the primary wears it (Settings' plate buttons on Model & memory too).
+/// instead of two in espresso: same blunt landing, ragged lift and dry streaks, less ink. No paper
+/// backing under it, so dry bristle gaps and specks are transparent and show the surface behind
+/// (paper or sky band) straight through. `active` (hovered, its menu open): the stroke runs drier
+/// and deeper. Can't act: the same stroke in warm grey. Any button that stands second to the
+/// primary wears it (Settings' plate buttons on Model & memory too).
 pub fn secondary_stroke(w: f32, h: f32, active: f32, enabled: bool, scale: f32) -> Div {
     let plate = riso::Plate { w, h, scale };
-    let print = |key: &str, rgb: Rgb8, dry: f32| riso::cached(format!("sec-slab-{key}-{w}-{h}"), &plate, || {
-        riso::print_on(&plate, rgb, BRUSH + 11, 0.7, 1.0, ink::PAPER, &slab_mask(&plate, BRUSH, dry), 1.0, |c| c)
+    let print = |key: &str, rgb: Rgb8, dry: f32| riso::cached(format!("sec-slab-clear-{key}-{w}-{h}"), &plate, || {
+        let mut rgba = riso::print_on(&plate, rgb, BRUSH + 11, 0.7, 1.0, ink::PAPER, &slab_mask(&plate, BRUSH, dry), 1.0, |c| c);
+        // Punch dry-drum paper specks through to transparent so no stark white holes sit on blue bands.
+        for px in rgba.chunks_exact_mut(4) {
+            if px[3] > 0 && (px[0], px[1], px[2]) == ink::PAPER {
+                px[3] = 0;
+            }
+        }
+        rgba
     });
-    let paper = riso::cached(format!("sec-slab-paper-{w}-{h}"), &plate, || riso::flat(&plate, ink::PAPER, &slab_mask(&plate, BRUSH, 0.0), 1.0));
-    let mut face = sized(w, h).child(at(printed(w, h, &paper), 0.0, 0.0));
+    let mut face = sized(w, h);
     if !enabled {
         return face.child(at(printed(w, h, &print("off", SECONDARY_GREY, 1.9)), 0.0, 0.0));
     }
@@ -628,9 +647,9 @@ pub fn button_face(b: &Button, st: Interaction, reduce_motion: bool, scale: f32)
         }
         Kind::Secondary => {
             // The primary's own brush (`Face.brush`), one pass in pale pink instead of two in
-            // espresso: same blunt landing, ragged lift and dry streaks, less ink. Paper under it,
-            // so the streaks show paper on the sky band too. Hover or an open menu: the stroke
-            // runs drier and deeper. Can't act: the same stroke in warm grey.
+            // espresso: same blunt landing, ragged lift and dry streaks, less ink. Transparent
+            // gaps let paper or the sky band show straight through. Hover or an open menu: the
+            // stroke runs drier and deeper. Can't act: the same stroke in warm grey.
             let active = if b.open || (reduce_motion && pressed > 0.5) { 1.0 } else { hover };
             face = face.child(at(secondary_stroke(w, h, active, b.enabled, scale), 0.0, 0.0));
         }

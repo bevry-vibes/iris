@@ -64,7 +64,7 @@ pub fn headline_metrics(font_size: f32) -> HeadlineMetrics {
 /// Builds the closed paths for the canonical 6-teardrop star centered at `(cx, cy)` with outer
 /// radius `r`: one solid hub circle plus six individual neck-and-bulb pairs (filled separately
 /// so opposite winding never cuts holes where necks meet bulbs).
-fn parts(cx: f32, cy: f32, r: f32) -> Vec<Path> {
+pub fn parts(cx: f32, cy: f32, r: f32) -> Vec<Path> {
     if !r.is_finite() || r <= 0.0 {
         return Vec::new();
     }

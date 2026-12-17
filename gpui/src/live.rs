@@ -237,7 +237,11 @@ fn use_light_waiting_cadence() -> bool {
         return true;
     }
     static LOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LOW.get_or_init(|| std::thread::available_parallelism().is_ok_and(|n| n.get() <= 8))
+    *LOW.get_or_init(|| {
+        let forced = cfg!(feature = "tooling")
+            && std::env::var("IRIS_LIGHT_CADENCE").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        forced || std::thread::available_parallelism().is_ok_and(|n| n.get() <= 8)
+    })
 }
 
 fn waiting_cadence_secs() -> f64 {
@@ -671,6 +675,89 @@ pub(crate) fn plan_tone_switch(
     }
 }
 
+/// Pure, window-free clock tracking the waking footer (`Phase::Preparing`) and its calm 150 ms
+/// exit dissolve when handing off directly into `Phase::Generating(_)`.
+///
+/// Crucially, `exit` only arms when the immediately preceding rendered frame actually painted
+/// `Note::Waking` (`painted_waking == true`) — so cached-tone detours, failed checks, ultra-fast
+/// wakes before the footer unrolls, and instant non-paced mocks never play a ghost exit dissolve.
+#[derive(Default)]
+pub(crate) struct WakingClock {
+    since: Option<Instant>,
+    last_t: Option<f32>,
+    painted_waking: bool,
+    exit: Option<(f32, Instant)>,
+}
+
+impl WakingClock {
+    pub(crate) fn step(
+        &mut self,
+        now: Instant,
+        phase: &Phase,
+        note_is_waking: bool,
+        footer_visible: bool,
+        engine_ready: bool,
+        closed: bool,
+        slow: f32,
+    ) -> (Option<f32>, Option<(f32, f32)>) {
+        if closed {
+            // Freeze the painted waking pose across the ~180 ms fold-away so pressing Esc mid-wake
+            // never hard-cuts kettle/mug back to Beat 0 beans while the panel is still visible.
+            self.exit = None;
+            return if note_is_waking {
+                let frozen = if self.painted_waking { self.last_t.unwrap_or(0.0) } else { 0.0 };
+                (Some(frozen), None)
+            } else {
+                (None, None)
+            };
+        }
+        if note_is_waking {
+            self.exit = None;
+            if footer_visible {
+                let since = *self.since.get_or_insert(now);
+                let elapsed = now.saturating_duration_since(since).as_secs_f32() / slow;
+                self.last_t = Some(elapsed);
+                self.painted_waking = true;
+                (Some(elapsed), None)
+            } else {
+                self.painted_waking = false;
+                (Some(0.0), None)
+            }
+        } else if matches!(phase, Phase::Generating(_)) {
+            if self.painted_waking {
+                let frozen = self.last_t.unwrap_or(0.0);
+                self.exit = Some((frozen, now));
+            }
+            self.since = None;
+            self.last_t = None;
+            self.painted_waking = false;
+            let exit = match self.exit {
+                Some((frozen_t, at)) => {
+                    let e = now.saturating_duration_since(at).as_secs_f32() / slow;
+                    if e < crate::loading_note::EXIT_DUR {
+                        Some((frozen_t, e))
+                    } else {
+                        self.exit = None;
+                        None
+                    }
+                }
+                None => None,
+            };
+            (None, exit)
+        } else {
+            self.exit = None;
+            self.painted_waking = false;
+            // Clear the waking clock once the model is ready or the check failed; keep it only
+            // across temporary detours to a cached tone while the model is still loading.
+            if engine_ready || matches!(phase, Phase::Failed(_)) {
+                self.since = None;
+                self.last_t = None;
+            }
+            (None, None)
+        }
+    }
+}
+
 /// The live moment.
 pub struct OpeningView {
     pub start: Instant,
@@ -723,6 +810,13 @@ pub struct OpeningView {
     pub(crate) partial_flush_scheduled: bool,
     /// Bloom-first hold & clause-burst reveal gate for Windows streaming.
     pub(crate) reveal: RevealGate,
+    /// Waking footer clock and 150 ms exit-dissolve state (persists across cached-tone detours
+    /// while the model is still waking, clears cleanly once ready/failed/closed).
+    pub(crate) waking: WakingClock,
+    /// Monotonic `(generation, next_beat_idx)` armed with an exact one-shot wake timer (`1, 2, 3,
+    /// ...`) so 125 ms / 33 ms paced ticks never miss a beat swap or clear a newer timer.
+    pub(crate) waking_beat_timer: Option<(u64, usize)>,
+    pub(crate) waking_beat_gen: u64,
     /// Cached `(window.bounds(), origin, visible_frame)` so `room()` avoids 60fps `NSScreen` queries.
     pub cached_screen: Option<(Bounds<Pixels>, (f64, f64), [f64; 4])>,
     pub(crate) _watch_updates: Subscription,
@@ -1013,6 +1107,9 @@ impl OpeningView {
             last_partial_notify: None,
             partial_flush_scheduled: false,
             reveal: RevealGate::new(cfg!(windows) && !crate::mock::on()),
+            waking: WakingClock::default(),
+            waking_beat_timer: None,
+            waking_beat_gen: 0,
             cached_screen: None,
             _watch_updates: {
                 let st = crate::update_watch::state(cx);
@@ -1806,9 +1903,30 @@ impl Render for OpeningView {
         let t = self.t();
         let script = self.script();
         let scale = window.scale_factor();
+        let unfold_t = opening::unfold_at(&script);
         let reduce = crate::live_slip::reduce_motion();
         let quiet = reduce || crate::app::with_settings(|s| s.light_mode_active());
         let working = matches!(self.panel.phase, Phase::Preparing | Phase::Generating(_));
+        let slow = crate::parts::slow().max(1e-3);
+        // Hold the waking note's clock until the downward unrolling paper reveals the footer
+        // (`~180 ms`), so the 3-pass Sky Brush paint-in plays right as the eye meets the footer
+        // and ultra-short wakes never flash a half-painted note.
+        let footer_visible = quiet || t >= unfold_t + 0.18;
+        let engine_ready = crate::brain::get(cx)
+            .is_some_and(|b| self.engine_ready_for_chosen(&b, cx));
+        let note_is_waking = self.panel.footer().note == crate::model::Note::Waking;
+        let (preparing_elapsed, waking_exit) = self.waking.step(
+            Instant::now(),
+            &self.panel.phase,
+            note_is_waking,
+            footer_visible,
+            engine_ready,
+            self.went.is_some(),
+            slow,
+        );
+        if !note_is_waking || self.went.is_some() {
+            self.waking_beat_timer = None;
+        }
         let show_flower = opening::show_flower();
         let rig = if show_flower {
             self.feed.at(t, &script, scale, window, working && self.went.is_none(), quiet)
@@ -1843,7 +1961,7 @@ impl Render for OpeningView {
             });
             (lead, action_label, on_click)
         });
-        let look = crate::panel::Look { scale, icon: &crate::app_icon, pick: Some(&pick_fn), act: Some(act), update_strip };
+        let look = crate::panel::Look { scale, icon: &crate::app_icon, pick: Some(&pick_fn), act: Some(act), update_strip, preparing_elapsed, waking_exit };
         let body = crate::interact::build(&self.anim, reduce, window, cx, || {
             opening::scene(t, &script, &self.panel, &look, self.paper_h.get(), self.paper_h.clone(), rig.as_ref())
         });
@@ -1852,11 +1970,42 @@ impl Render for OpeningView {
         // refresh rate. Flower frames are wake-driven by `RigFeed` (capped <=60 Hz during active
         // transitions and 8/30 Hz while waiting), and still-frame completion wakes once via `RigFeed`
         // — never spinning 120 Hz RAF waiting for a background worker or while folded.
-        let unfold_t = opening::unfold_at(&script);
         let folded_waiting = !script.replace.is_finite() && t < unfold_t;
         let actively_unrolling = !script.replace.is_finite() && t >= unfold_t && t < unfold_t + 0.75;
         let folding_away = self.went.is_some_and(|(at, replaced)| !replaced && t < at + 0.25);
-        if actively_unrolling || folding_away {
+        let waking_max_w = (crate::panel::width() - 32.0 - 133.0 - 24.0).max(0.0);
+        let waking_transition = self.went.is_none()
+            && ((footer_visible && preparing_elapsed.is_some_and(|pt| crate::loading_note::transition_active_for(pt, quiet, waking_max_w)))
+                || waking_exit.is_some());
+        // Schedule an exact one-shot wake right at the next waking beat boundary (`2.25 / 4.50 /
+        // 6.75 / 9.00 s ...`) even when `has_pulse_timer()` is active, so 125 ms / 33 ms paced
+        // ticks never land late and turn beat handoffs into hard cuts.
+        if self.went.is_none()
+            && footer_visible
+            && note_is_waking
+            && let Some(pt) = preparing_elapsed
+            && let Some((next_beat, rem)) = crate::loading_note::time_until_next_beat_for(pt, quiet, waking_max_w)
+        {
+            if !matches!(self.waking_beat_timer, Some((_, b)) if b == next_beat) {
+                self.waking_beat_gen = self.waking_beat_gen.wrapping_add(1);
+                let token = (self.waking_beat_gen, next_beat);
+                self.waking_beat_timer = Some(token);
+                let wait = Duration::from_secs_f32((rem * slow + 0.004).max(0.004));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |v, cx| {
+                        if v.waking_beat_timer == Some(token) {
+                            v.waking_beat_timer = None;
+                            if v.panel.footer().note == crate::model::Note::Waking && v.went.is_none() {
+                                cx.notify();
+                            }
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+        if actively_unrolling || folding_away || waking_transition {
             window.request_animation_frame();
         } else if folded_waiting {
             let need_timer = self.unfold_timer_target.is_none_or(|prev| unfold_t + 1e-3 < prev);
@@ -1875,13 +2024,15 @@ impl Render for OpeningView {
                 .detach();
             }
         }
+        let waking_tick = matches!(self.panel.phase, Phase::Preparing) && crate::loading_note::needs_waiting_tick(quiet);
         if !actively_unrolling
             && !folding_away
-            && show_flower
+            && !waking_transition
+            && (show_flower || waking_tick)
             && working
             && !quiet
             && self.went.is_none()
-            && !opening::rig_active(t, &script)
+            && (!show_flower || !opening::rig_active(t, &script))
             && !self.tick_scheduled
             && !self.anim.borrow().has_pulse_timer()
         {
@@ -1993,13 +2144,15 @@ fn put_on_clipboard(text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::{
         AnswerMemo, INITIAL_BLOOM_HOLD_SECS, INITIAL_FIRST_WORDS_SECS, MEMO_LIMIT, MEMO_LIMIT_LIGHT, NEARLY_DONE_BYTES,
-        RevealAction, RevealGate, TAB_FIRST_WORDS_SECS, TAB_SWITCH_HOLD_SECS, ToneSwitchDecision, memo_key, memo_limit, next_prefetch_target,
-        plan_tone_switch,
+        RevealAction, RevealGate, TAB_FIRST_WORDS_SECS, TAB_SWITCH_HOLD_SECS, ToneSwitchDecision, WakingClock, memo_key, memo_limit,
+        next_prefetch_target, plan_tone_switch,
     };
     use crate::brain::Mode;
-    use crate::model::Answer;
+    use crate::model::{Answer, Phase, TIMED_OUT};
 
     #[test]
     fn reveal_gate_disabled_passes_every_partial_immediately() {
@@ -2428,5 +2581,76 @@ mod tests {
         assert_eq!(next_prefetch_target(0, 2, |i| i == 1), None);
         // 1-tone panel never prefetches.
         assert_eq!(next_prefetch_target(0, 1, |_| false), None);
+    }
+
+    #[test]
+    fn waking_clock_dissolves_only_after_painted_waking_and_never_ghosts() {
+        let t0 = Instant::now();
+        let done = Phase::Done(Answer::tone("a", "b", false));
+        let fail = Phase::Failed(TIMED_OUT);
+
+        // 1. Normal Preparing (visible) → Generating arms 150 ms exit dissolve frozen at last t.
+        let mut c = WakingClock::default();
+        let (pt, ex) = c.step(t0, &Phase::Preparing, true, true, false, false, 1.0);
+        assert_eq!(pt, Some(0.0));
+        assert!(ex.is_none());
+        let (pt, ex) = c.step(t0 + Duration::from_millis(3200), &Phase::Preparing, true, true, false, false, 1.0);
+        assert!((pt.unwrap() - 3.2).abs() < 0.01);
+        assert!(ex.is_none());
+        let (pt, ex) = c.step(t0 + Duration::from_millis(3250), &Phase::Generating(String::new()), false, true, true, false, 1.0);
+        assert!(pt.is_none());
+        assert!((ex.unwrap().0 - 3.2).abs() < 0.01 && ex.unwrap().1 < 0.01);
+        let (_, ex_end) = c.step(t0 + Duration::from_millis(3450), &Phase::Generating("hi".into()), false, true, true, false, 1.0);
+        assert!(ex_end.is_none());
+
+        // 2. Ultra-fast wake before footer unrolls (`footer_visible == false`) never ghosts.
+        let mut c = WakingClock::default();
+        let _ = c.step(t0, &Phase::Preparing, true, false, false, false, 1.0);
+        let (_, ex) = c.step(t0 + Duration::from_millis(50), &Phase::Generating(String::new()), false, true, true, false, 1.0);
+        assert!(ex.is_none());
+
+        // 3. Cached-tone detour while still waking resumes smoothly, and never ghosts if ready.
+        let mut c = WakingClock::default();
+        let _ = c.step(t0, &Phase::Preparing, true, true, false, false, 1.0);
+        let _ = c.step(t0 + Duration::from_millis(1000), &done, false, true, false, false, 1.0);
+        let (pt, _) = c.step(t0 + Duration::from_millis(1800), &Phase::Preparing, true, true, false, false, 1.0);
+        assert!((pt.unwrap() - 1.8).abs() < 0.01);
+        // Detour to cached tone, engine finishes loading, then Tab to uncached tone (`Generating`):
+        let _ = c.step(t0 + Duration::from_millis(2000), &done, false, true, true, false, 1.0);
+        let (_, ex) = c.step(t0 + Duration::from_millis(2050), &Phase::Generating(String::new()), false, true, true, false, 1.0);
+        assert!(ex.is_none(), "cached-tone detour must not ghost exit dissolve");
+
+        // 4. Preparing → Failed → ⌘R (`Generating`) must not ghost.
+        let mut c = WakingClock::default();
+        let _ = c.step(t0, &Phase::Preparing, true, true, false, false, 1.0);
+        let _ = c.step(t0 + Duration::from_millis(500), &fail, false, true, true, false, 1.0);
+        let (_, ex) = c.step(t0 + Duration::from_millis(600), &Phase::Generating(String::new()), false, true, true, false, 1.0);
+        assert!(ex.is_none(), "failed check must not ghost exit dissolve on retry");
+
+        // 5. Instant mock (`Preparing → Done` with `engine_ready = true`, skipping Generating) must
+        //    not leave stale state for the next Tab.
+        let mut c = WakingClock::default();
+        let _ = c.step(t0, &Phase::Preparing, true, true, false, false, 1.0);
+        let _ = c.step(t0 + Duration::from_millis(400), &done, false, true, true, false, 1.0);
+        let (_, ex) = c.step(t0 + Duration::from_millis(800), &Phase::Generating(String::new()), false, true, true, false, 1.0);
+        assert!(ex.is_none(), "instant mock finish must not ghost on next Tab");
+
+        // 6. Pressing Esc (`closed = true`) mid-wake freezes the exact painted pose while the
+        //    panel folds away (~180 ms), never snapping back to `None` (Beat 0 rest).
+        let mut c = WakingClock::default();
+        let _ = c.step(t0, &Phase::Preparing, true, true, false, false, 1.0);
+        let _ = c.step(t0 + Duration::from_millis(4900), &Phase::Preparing, true, true, false, false, 1.0);
+        let (pt_fold1, ex1) = c.step(t0 + Duration::from_millis(4950), &Phase::Preparing, true, true, false, true, 1.0);
+        let (pt_fold2, ex2) = c.step(t0 + Duration::from_millis(5050), &Phase::Preparing, true, true, false, true, 1.0);
+        assert!((pt_fold1.unwrap() - 4.9).abs() < 0.01 && ex1.is_none());
+        assert!((pt_fold2.unwrap() - 4.9).abs() < 0.01 && ex2.is_none());
+        // Closing before the footer was even revealed holds `0.0` (not Beat 0 rest).
+        let mut c = WakingClock::default();
+        let _ = c.step(t0, &Phase::Preparing, true, false, false, false, 1.0);
+        let (pt_early, _) = c.step(t0 + Duration::from_millis(40), &Phase::Preparing, true, false, false, true, 1.0);
+        assert_eq!(pt_early, Some(0.0));
+        // Closing once Done returns `(None, None)`.
+        let (pt_done, ex_done) = c.step(t0 + Duration::from_millis(100), &done, false, true, true, true, 1.0);
+        assert!(pt_done.is_none() && ex_done.is_none());
     }
 }

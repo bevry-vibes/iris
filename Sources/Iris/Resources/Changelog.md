@@ -12,6 +12,27 @@ date: <YYYY-MM-DD>
 - <a small thing, also in this version>
 -->
 
+# 0.10.0 · Open the sketchbook
+date: 2026-12-17
+
+## A sketchbook in Settings › About
+Open the blue journal on the About page to flip through why Iris was made, tap the cut-out IRIS letters to recut them, and jump straight to the code on GitHub.
+
+# 0.9.15 · Coffee while it wakes
+date: 2026-12-16
+
+## A calmer wait while Iris wakes up
+While Iris warms up for your first check, your text stays in place and a small coffee scene loops gently at the bottom until your rewrite starts.
+
+- While a new version installs, Settings › Updates shows the same rain and growing flower as Iris's menu.
+- On Mac, the flower in the menu bar is white on pink, so it shows clearly on dark and light menu bars.
+- The Back button in Iris's menu now highlights as you point at it.
+- The hand-drawn word in the corner of each Settings page has a cleaner line that's easier on the eyes.
+- Secondary buttons over blue banners now let the background show cleanly through their brushed edges.
+- In Settings › General, each setting's explanation stays well clear of its choices, so you can tell at a glance what each one does.
+- When a check can't go ahead, its note sits on one line, level with its question mark, and on smaller Windows screens it keeps its words before the key hints do.
+- Long tone names that don't fit show both their start and their end, and VoiceOver now reads each setting's explanation and each tone's full instructions in Settings.
+
 # 0.9.14 · English stays English
 date: 2026-12-13
 

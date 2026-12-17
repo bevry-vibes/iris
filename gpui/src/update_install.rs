@@ -101,10 +101,18 @@ impl InstallPhase {
     pub fn progress_caption(&self) -> Option<String> {
         match self {
             Self::Downloading { downloaded, total: Some(t), .. } if *t > 0 => {
-                Some(format!("{:.1} of {:.1} MB", *downloaded as f64 / 1_000_000.0, *t as f64 / 1_000_000.0))
+                if *t >= 1_000_000_000 {
+                    Some(format!("{:.2} of {:.2} GB", *downloaded as f64 / 1_000_000_000.0, *t as f64 / 1_000_000_000.0))
+                } else {
+                    Some(format!("{:.1} of {:.1} MB", *downloaded as f64 / 1_000_000.0, *t as f64 / 1_000_000.0))
+                }
             }
             Self::Downloading { downloaded, .. } if *downloaded > 0 => {
-                Some(format!("{:.1} MB downloaded", *downloaded as f64 / 1_000_000.0))
+                if *downloaded >= 1_000_000_000 {
+                    Some(format!("{:.2} GB downloaded", *downloaded as f64 / 1_000_000_000.0))
+                } else {
+                    Some(format!("{:.1} MB downloaded", *downloaded as f64 / 1_000_000.0))
+                }
             }
             Self::Downloading { .. } => Some("Starting download…".into()),
             Self::Verifying { .. } => Some("Checking signature…".into()),

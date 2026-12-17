@@ -293,27 +293,68 @@ pub fn content(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
 
 // MARK: - The band
 
-/// The state as a ghost word in paper on the sky band, the command at its top left, the
-/// garden standing on its bottom edge (`.offset(y: 22)`), 12 points of room under it.
-fn band(look: &Look, w: f32, scale: f32) -> Div {
+/// Shared printed sky status band (used by Settings › Model & memory and Settings › Updates):
+/// ghost word in paper on the sky band (`GhostTicker`), optional action at top-left, and the
+/// live garden standing on its bottom edge (`+12 pt` of room under it).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn state_band(
+    spec: &crate::slip::StatusBandSpec,
+    title: &str,
+    aria: String,
+    stage: Stage,
+    progress: f64,
+    growth: Option<f64>,
+    garden_t: f64,
+    action: Option<(&str, &str, crate::interact::Act)>,
+    id: &'static str,
+    role: Role,
+    w: f32,
+    scale: f32,
+) -> Div {
     let side = garden::SIZE * GARDEN_SCALE;
-    let (g, g_side) = garden::garden(look.stage(), look.progress(), None, look.garden_t, GARDEN_SCALE * zoom(), scale);
+    let (g, g_side) = garden::garden(stage, progress, growth, garden_t, GARDEN_SCALE * zoom(), scale);
     let g_side = g_side / zoom();
     let pad = garden::PAD * GARDEN_SCALE;
     // The garden's frame is taller than the band, so the ZStack is too, and `.frame(height: 112)`
     // centres it: everything in it rides up by half the difference, on a whole point.
-    let lift = ((side - BAND_H) / 2.0).floor();
-    let mut b = sized(w, BAND_H + 12.0)
-        .child(at(crate::slip::status_band_view_with(&MODEL_BAND, look.title(), w, look.garden_t, scale), 0.0, -lift));
-    if let Some(title) = look.action() {
-        let act = band_action(look);
-        let (action, _) = crate::controls::button(&crate::controls::Button::secondary(title).compact().on_sky().id("model-band-action"), scale, act);
-        b = b.child(at(action, 14.0, 14.0 - lift));
+    let lift = ((side - spec.band_h) / 2.0).floor();
+    let mut b = sized(w, spec.band_h + 12.0)
+        .child(at(crate::slip::status_band_view_with(spec, title, w, garden_t, scale), 0.0, -lift));
+    if let Some((label, btn_id, act)) = action {
+        let (btn, _) = crate::controls::button(
+            &crate::controls::Button::secondary(label).compact().on_sky().id(btn_id),
+            scale,
+            act,
+        );
+        b = b.child(at(btn, 14.0, 14.0 - lift));
     }
     let b = b
         .child(at(printed(g_side, g_side, &g), w - 6.0 - side - pad, 22.0 - lift - pad))
-        .id("settings-model-state").role(Role::Image).aria_label(format!("{}. {}", look.title(), look.detail()));
+        .id(id)
+        .role(role)
+        .aria_label(aria);
     div().flex_none().child(b)
+}
+
+/// The state as a ghost word in paper on the sky band, the command at its top left, the
+/// garden standing on its bottom edge (`.offset(y: 22)`), 12 points of room under it.
+fn band(look: &Look, w: f32, scale: f32) -> Div {
+    let action_title = look.action();
+    let action = action_title.as_deref().map(|title| (title, "model-band-action", band_action(look)));
+    state_band(
+        &MODEL_BAND,
+        look.title(),
+        format!("{}. {}", look.title(), look.detail()),
+        look.stage(),
+        look.progress(),
+        None,
+        look.garden_t,
+        action,
+        "settings-model-state",
+        Role::Image,
+        w,
+        scale,
+    )
 }
 
 /// What the band's command does: frees the memory, loads (downloading when the model isn't on

@@ -5,6 +5,11 @@
 //!
 //! The meadow and the iris swaying in it are printed as one picture (GPUI can't turn the
 //! iris); so are the taped signature and the links' arrows, which Iris sets off straight.
+//!
+//! Section 01 now shows the maker's journal (`pages::journal`) in place of the meadow and the
+//! note, which stay here (the journal prints the note's critters and its story) while the
+//! journal is tried out.
+#![allow(dead_code)]
 
 use std::f32::consts::PI;
 #[cfg(windows)]
@@ -28,21 +33,7 @@ use crate::settings::{Ctx, Values};
 /// The page's sections, `w` points wide.
 pub fn content(_v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
     let s = cx.scale;
-    let meadow_box = if w < W - 0.5 {
-        let k = (w / W).clamp(0.5, 1.0);
-        with_zoom(zoom() * k, || match moving_live() {
-            Some(live) => meadow_live(&live, s).into_any_element(),
-            None => meadow(s).into_any_element(),
-        })
-    } else {
-        match moving_live() {
-            Some(live) => meadow_live(&live, s).into_any_element(),
-            None => meadow(s).into_any_element(),
-        }
-    };
-    let story = column().w(z(w)).gap(z(8.0))
-        .child(div().flex_none().py(z(4.0)).child(meadow_box))
-        .child(column().w(z(w)).gap(z(14.0)).pt(z(10.0)).pb(z(6.0)).child(makers_note(w, s)).child(signature(w, s)).child(colophon(w)));
+    let story = column().w(z(w)).child(div().flex_none().py(z(4.0)).child(crate::pages::journal::stage(w, s)));
     let rows = column().w(z(w)).gap(z(12.0))
         .child(fact(Icon::Words, "Free and open source", "MIT licence. Anyone can read how Iris works or suggest a change.", Some("The code"), w, s))
         .child(hairline(941, w))
@@ -155,7 +146,7 @@ fn colophon(w: f32) -> gpui::Stateful<Div> {
 
 /// A catch's critter (`RisoIcon`, as `ScribbleCritter` draws it).
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Critter {
+pub(crate) enum Critter {
     PriceTag,
     Clock,
     Privacy,
@@ -213,10 +204,25 @@ const PIECES: [Piece; 7] = [
     Piece::Token(&[(Critter::PriceTag, "cost a monthly fee"), (Critter::Clock, "need a subscription"), (Critter::Privacy, "lock rewrites behind a plan")], ","),
     Piece::Words("didn’t send every sentence to"),
     Piece::Token(&[(Critter::WatchingCloud, "someone else’s server"), (Critter::Model, "a stranger’s computer"), (Critter::Tray, "a company’s data center")], ","),
-    Piece::Words("and didn’t"),
-    Piece::Token(&[(Critter::Wifi, "go quiet offline"), (Critter::PaperPlane, "give up on a plane"), (Critter::Clock, "stall on slow Wi-Fi")], "."),
+    Piece::Words("and worked"),
+    Piece::Token(&[(Critter::Wifi, "offline too"), (Critter::PaperPlane, "on a plane too"), (Critter::Clock, "on slow Wi-Fi too")], "."),
     Piece::Together("So I made Iris."),
 ];
+
+/// The story as the journal prints it: each piece's critter (for a catch), its words (a catch's
+/// first wording) and what follows it, up to "So I made Iris." (the journal's last page says it).
+pub(crate) fn story_first() -> Vec<(Option<Critter>, &'static str, &'static str)> {
+    PIECES.iter().filter_map(|p| match p {
+        Piece::Words(w) => Some((None, *w, "")),
+        Piece::Token(options, after) => Some((Some(options[0].0), options[0].1, *after)),
+        Piece::Together(_) => None,
+    }).collect()
+}
+
+/// A critter at rest, straight up, its 68-point canvas at `s` (for the journal's prints).
+pub(crate) fn critter_print(c: Critter, s: f32) -> Vec<u8> {
+    critter_rgba(c, s, 0.0, 1.0, Face::REST)
+}
 
 /// One phrase's catch as it changes (`Token`'s `@State`): which option shows, the one before,
 /// when it changed, when its wait for the next turn began, and when it came on screen.

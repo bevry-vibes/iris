@@ -495,7 +495,7 @@ pub enum Check {
     Idle,
     /// Looking on GitHub: the button waits, the words say so.
     Looking,
-    /// Installing a checkout update (`Phase::Updating`): resting flower + progress track.
+    /// Installing a checkout update (`Phase::Updating`): raining update garden band + progress track.
     Updating,
     UpToDate,
     New,
@@ -560,6 +560,58 @@ impl Check {
     }
 }
 
+const UPDATES_BAND: crate::slip::StatusBandSpec = crate::slip::StatusBandSpec {
+    tag: "settings-updates",
+    band_h: 112.0,
+    font_size: 84.0,
+    ghost_drop: 22.0,
+    ghost_lower: -0.5,
+    static_scroll: false,
+};
+
+/// Unified raining-lily sky band for both GitHub release installs (`install_active`) and checkout
+/// builds (`Check::Updating`), matching the menu bar slip header's `Stage::Watering` update garden.
+fn updating_band(
+    title: &str,
+    caption_text: &str,
+    progress_frac: Option<f64>,
+    cancel: Option<crate::interact::Act>,
+    garden_t: f64,
+    w: f32,
+    s: f32,
+) -> Div {
+    let default_frac = if title.eq_ignore_ascii_case("Ready") { 1.0 } else { 0.0 };
+    let frac = progress_frac.map(crate::slip::sanitize_progress).unwrap_or(default_frac);
+    let action = cancel.map(|act| ("Cancel", "update-cancel", act));
+    let band = div().pt(z(6.0)).child(crate::pages::model::state_band(
+        &UPDATES_BAND,
+        title,
+        format!("{title}. {caption_text}"),
+        garden::Stage::Watering,
+        frac,
+        Some(frac),
+        garden_t,
+        action,
+        "update-answer",
+        Role::Label,
+        w,
+        s,
+    ));
+    let mut col = column()
+        .w(z(w))
+        .gap(z(8.0))
+        .child(band);
+    if let Some(cap) = crate::page::para_clamped("update-caption", caption_text, caption(), hue::I10, w, 4) {
+        // The garden's stem foot extends ~16 pt past the sky band's bottom; give the caption clear
+        // breathing room below it so long lines at 680 pt never touch the flower's base.
+        col = col.child(div().pt(z(10.0)).child(cap));
+    }
+    if let Some(f) = progress_frac {
+        col = col.child(crate::slip::progress_track(f, w, s));
+    }
+    col
+}
+
 fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
     use crate::controls::{self as c, Button};
     let live = crate::interact::get().filter(|l| l.view.is_some());
@@ -567,41 +619,22 @@ fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
     let install_active = v.install_phase.as_ref().filter(|p| p.is_user_visible_progress());
 
     let mut c_col = if let Some(ip) = install_active {
-        let can_cancel = ip.is_cancellable();
-        let cancel_btn = can_cancel.then(|| {
-            c::button(
-                &Button::secondary("Cancel").id("update-cancel"),
-                s,
-                crate::interact::act(|_, cx| crate::update_install::cancel(cx)),
-            )
-        });
-        let btn_w = cancel_btn.as_ref().map_or(0.0, |(_, bw)| *bw + 16.0);
-        let words_w = (w - btn_w).max(120.0);
+        let cancel = ip.is_cancellable().then(|| crate::interact::act(|_, cx| crate::update_install::cancel(cx)));
         let title = match ip {
-            crate::update_install::InstallPhase::Launching { .. } => "Installing the new Iris".to_string(),
-            crate::update_install::InstallPhase::WaitingSafeToQuit { .. } => "The new Iris is ready".to_string(),
-            crate::update_install::InstallPhase::Downloading { .. }
-            | crate::update_install::InstallPhase::Verifying { .. } => "Getting the new Iris".to_string(),
-            _ => "Updating Iris".into(),
+            crate::update_install::InstallPhase::WaitingSafeToQuit { .. } => "Ready",
+            _ => "Updating",
         };
-        let caption_text = ip.progress_caption().unwrap_or_else(|| "Downloading Iris…".into());
-        let words = column()
-            .gap(z(3.0))
-            .w(z(words_w))
-            .child(t(title.clone(), body(), hue::I12))
-            .child(para_floor(&caption_text, caption(), hue::I10, words_w))
-            .id("update-answer")
-            .role(Role::Label)
-            .aria_label(format!("{title}. {caption_text}"));
-        let mut top = row().w(z(w)).gap(z(16.0)).items_center().child(words);
-        if let Some((b, _)) = cancel_btn {
-            top = top.child(b);
-        }
-        let mut col = column().w(z(w)).gap(z(10.0)).child(top);
-        if let Some(frac) = ip.progress_fraction() {
-            col = col.child(crate::slip::progress_track(frac, w, s));
-        }
-        col
+        let caption_text = match ip {
+            crate::update_install::InstallPhase::WaitingSafeToQuit { .. } => ip
+                .progress_caption()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "The new Iris is ready to install.".into()),
+            _ => ip
+                .progress_caption()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Downloading Iris…".into()),
+        };
+        updating_band(title, &caption_text, ip.progress_fraction(), cancel, v.garden_t, w, s)
     } else if *check == Check::Updating {
         let (title, lead, _) = Check::Updating.words();
         let frac = v.update_progress.unwrap_or_else(|| {
@@ -610,22 +643,7 @@ fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
                 _ => 0.48,
             })
         });
-        let words_w = (w - SCENE.0 - 16.0).max(100.0);
-        let words = column()
-            .gap(z(3.0))
-            .w(z(words_w))
-            .child(t(title.clone(), body(), hue::I12))
-            .child(para_floor(&lead, caption(), hue::I10, words_w))
-            .id("update-answer")
-            .role(Role::Label)
-            .aria_label(format!("{title}. {lead}"));
-        let resting = sized(SCENE.0, SCENE.1).child(at(scene(&Check::Updating, s), 0.0, 0.0));
-        let top = row().w(z(w)).gap(z(16.0)).items_center().child(words).child(resting);
-        column()
-            .w(z(w))
-            .gap(z(10.0))
-            .child(top)
-            .child(crate::slip::progress_track(frac, w, s))
+        updating_band(&title, &lead, Some(frac), None, v.garden_t, w, s)
     } else {
         // Live, the answer waits for the letter (`UpdateCheckScene.Beat`): the title is written in
         // 0.9 s after it, the line under it 1.15 s, the button 1.25 s. If an install attempt has

@@ -22,8 +22,8 @@
 //! streams half the draft first, so the panel's streaming can be watched and driven.
 
 use std::cell::RefCell;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use gpui::*;
 
@@ -71,6 +71,17 @@ pub fn pace() -> Option<Duration> {
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
+/// Time to hold `Engine::Idle` (`Phase::Preparing`) on the first mock check before marking the
+/// model loaded, `--mock-wake <ms>`: defaults to `DELAY` (350 ms).
+pub fn wake_delay() -> Duration {
+    static WAKE: OnceLock<u64> = OnceLock::new();
+    let ms = *WAKE.get_or_init(|| {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == "--mock-wake").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(0)
+    });
+    if ms > 0 { Duration::from_millis(ms) } else { DELAY }
+}
+
 /// `text` as it streams in a word at a time: each prefix ending at the end of a word.
 pub fn word_prefixes(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -87,8 +98,13 @@ pub fn word_prefixes(text: &str) -> Vec<String> {
     out
 }
 
+static WAKE_READY_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
 /// Seeds the brain's entity as a set-up Mac's, and keeps a handle for answering later.
 pub fn start(brain: &Entity<Brain>, cx: &mut App) {
+    if let Ok(mut w) = WAKE_READY_AT.lock() {
+        *w = None;
+    }
     APP.with(|a| *a.borrow_mut() = Some(cx.to_async()));
     brain.update(cx, |b, cx| {
         b.alive = true;
@@ -121,8 +137,24 @@ pub fn answer_later(id: i64, text: &str, mode: &Mode) {
     let Some(acx) = APP.with(|a| a.borrow().clone()) else { return };
     let (text, mode) = (text.to_string(), mode.clone());
     let pace = pace();
+    let wake = wake_delay();
     acx.clone().foreground_executor().spawn(async move {
-        acx.background_executor().timer(DELAY).await;
+        let already_ready = acx.update(|cx| {
+            brain::get(cx).is_some_and(|b| matches!(b.read(cx).engine, Engine::Ready(_)))
+        });
+        let wait = if already_ready {
+            DELAY
+        } else {
+            // Share one wake deadline across overlapping checks while the mock model is booting
+            // so switching tones mid-wake finishes when the model is ready instead of restarting.
+            let now = Instant::now();
+            let target = WAKE_READY_AT
+                .lock()
+                .map(|mut g| *g.get_or_insert_with(|| now + wake))
+                .unwrap_or(now + wake);
+            target.saturating_duration_since(now).max(DELAY)
+        };
+        acx.background_executor().timer(wait).await;
         // The model answered, so it's loaded now, as the real brain's is after its first check.
         acx.update(loaded);
         let failed = failure(&text);

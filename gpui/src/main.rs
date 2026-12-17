@@ -28,7 +28,9 @@ mod live_settings;
 mod live_hint;
 mod live_setup;
 mod live_slip;
+mod loading_note;
 mod login_item;
+#[allow(dead_code)]
 mod meadow_kit;
 mod menubar;
 mod menu_panel;
@@ -176,7 +178,7 @@ struct PanelView {
 #[cfg(feature = "tooling")]
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let look = panel::Look { scale: window.scale_factor(), icon: &app_icon, pick: None, act: None, update_strip: None };
+        let look = panel::Look { scale: window.scale_factor(), icon: &app_icon, pick: None, act: None, update_strip: None, preparing_elapsed: None, waking_exit: None };
         let body = panel::panel(&self.panel, &look);
         div()
             .size_full()

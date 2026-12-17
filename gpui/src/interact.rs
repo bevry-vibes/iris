@@ -159,7 +159,9 @@ pub fn pulse_tick_duration() -> std::time::Duration {
     static DELAY: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
     *DELAY.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        if cfg!(windows) || cores <= 8 {
+        let forced_light = cfg!(feature = "tooling")
+            && std::env::var("IRIS_LIGHT_CADENCE").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        if cfg!(windows) || forced_light || cores <= 8 {
             std::time::Duration::from_millis(125)
         } else {
             std::time::Duration::from_millis(33)
@@ -192,6 +194,11 @@ pub struct Anim {
     frame_id: u64,
     pulse_frame: u64,
     pulse_since: Option<Instant>,
+    /// Separate contiguous pulse clock for `WaitingText` so leaving `Phase::Preparing` into
+    /// `Phase::Generating("")` always starts at full opacity (`1.0`) even though the `Checking…`
+    /// button's `ink_dots` have been pulsing throughout the wake.
+    wait_text_frame: u64,
+    wait_text_since: Option<Instant>,
     /// Something is still moving at display cadence (springs, fades): request an animation frame.
     pub moving: bool,
     /// Only a slow breathing pulse (`WaitingText` / `ink_dots`) is active: drive via paced timer
@@ -219,6 +226,7 @@ impl Anim {
         self.body_swap = None;
         self.panel_chrome_h = None;
         self.pulse_since = None;
+        self.wait_text_since = None;
     }
 
     fn track(&mut self, id: &str, target: f32, curve: Curve, now: Instant) -> f32 {
@@ -461,6 +469,22 @@ impl Live {
         a.pulse_frame = frame;
         a.pulsing = true;
         let since = a.pulse_since.unwrap_or(self.now);
+        self.now.duration_since(since).as_secs_f32() / crate::parts::slow().max(1e-3)
+    }
+
+    /// Scaled seconds elapsed since `WaitingText` (`Phase::Generating("")`) began breathing,
+    /// isolated from the `Checking…` button's `ink_dots` clock so transitioning from
+    /// `Phase::Preparing` into `Phase::Generating("")` never snaps from 1.0 to 0.45 opacity.
+    pub fn waiting_text_elapsed(&self) -> f32 {
+        let mut a = self.anim.borrow_mut();
+        let frame = a.frame_id;
+        let fresh = a.wait_text_since.is_none() || (a.wait_text_frame != frame && a.wait_text_frame + 1 != frame);
+        if fresh {
+            a.wait_text_since = Some(self.now);
+        }
+        a.wait_text_frame = frame;
+        a.pulsing = true;
+        let since = a.wait_text_since.unwrap_or(self.now);
         self.now.duration_since(since).as_secs_f32() / crate::parts::slow().max(1e-3)
     }
 
