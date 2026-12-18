@@ -739,6 +739,7 @@ pub const COMPACT: Stage = Stage {
     back: &BACK, out_dots: 22, back_dots: 14, sky: SKY, butterfly: 20.0, wide: false, sky_spills: false,
 };
 
+#[allow(dead_code)]
 pub const WIDE: Stage = Stage {
     size: (222.0, 100.0), root: (188.0, 100.0), bud: 50.0, letter_at: (78.0, 54.0), letter: (156.0, 80.0), carried: 0.3, reach: 230.0,
     out: &[(194.0, 50.0), (150.0, 24.0), (96.0, 10.0), (122.0, -10.0), (206.0, -6.0), (290.0, -16.0), (444.0, -2.0)],

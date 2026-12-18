@@ -1,21 +1,21 @@
-//! Settings › Updates (`UpdatesPage`, SettingsUpdates.swift): Your copy, one row saying which
-//! version you have (or what the update check came back with, the letter from GitHub beside
-//! it, `UpdateCheckScene` in its wide layout, drawn settled as the Swift snapshots draw it), and
+//! Settings › Updates (`UpdatesPage`): Your copy, set as an inverted riso poster (three-step
+//! condensed caps with the key word knocked out in warm paper on a printed ink strip beside the
+//! version figure, or the unified raining update garden band while downloading/installing), and
 //! What's new: one version's changes printed beside its zine cover, the other versions as
 //! small covers under them. The changelog is the one that ships inside Iris (Changelog.md).
 //!
-//! Snapshot switches, as the Swift app has them: `IRIS_SAMPLE_CHANGELOG=1` reads the made-up
-//! versions, `IRIS_UPDATE_CHECK=<state>` draws the check answered: idle, up-to-date, new,
-//! release, failed, cant. `IRIS_UPDATES_START=<v>` opens another version's notes and
-//! `IRIS_UPDATES_INSTALLED=<v>` says which one you have.
+//! Snapshot switches: `IRIS_SAMPLE_CHANGELOG=1` reads the made-up versions,
+//! `IRIS_UPDATE_CHECK=<state>` draws the check answered: idle, looking, updating, up-to-date,
+//! new, release, required, recalled, failed, cant. `IRIS_UPDATES_START=<v>` opens another
+//! version's notes and `IRIS_UPDATES_INSTALLED=<v>` says which one you have.
 //!
 //! The covers (masthead, version and title set in Martian at widths and weights GPUI has no cut
-//! for, the big one turned 3°) and the letter scene (turned too) are printed whole.
+//! for, the big one turned 3°) and the poster's condensed type and inverted ink strip are printed
+//! whole and cached.
 
 use gpui::{Div, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled, div};
 use tiny_skia::{FillRule, PathBuilder, Rect, Transform};
 
-use crate::garden;
 use crate::parts::*;
 use crate::pen;
 use crate::raster::{self, Sheet};
@@ -33,11 +33,21 @@ fn shipped_issues() -> &'static [Issue] {
 }
 
 thread_local! {
-    /// What the live check came back with, for the words and the letter (none in a snapshot:
-    /// the made-up answers the Swift snapshots draw).
+    /// What the live check came back with, for the words and figure (none in a snapshot:
+    /// uses the preview defaults).
     static FACTS: std::cell::RefCell<Option<crate::updater::Status>> = const { std::cell::RefCell::new(None) };
-    /// Where the live check stands, with its clocks, for the letter's scene.
+    /// Where the live check stands, with its clocks, for the poster's staggered rise-in.
     static PHASE: std::cell::RefCell<Option<crate::updater::Phase>> = const { std::cell::RefCell::new(None) };
+    /// Last non-looking poster state, kept dimmed in place while `Check::Looking` runs so nothing jumps.
+    static LAST_SHOWN: std::cell::Cell<Check> = const { std::cell::Cell::new(Check::Idle) };
+}
+
+/// Duration of the 3-step poster entrance animation (90 ms max stagger + 240 ms rise + margin).
+const POSTER_ANIM_SECS: f64 = 0.36;
+
+/// True while a freshly arrived check answer is playing its 3-step rise-in animation.
+pub fn is_animating(phase: &crate::updater::Phase) -> bool {
+    matches!(phase, crate::updater::Phase::Answered(_, since) if since.elapsed().as_secs_f64() < POSTER_ANIM_SECS)
 }
 
 /// Where the live check stands, as this page draws it.
@@ -49,14 +59,20 @@ pub fn from_phase(phase: &crate::updater::Phase) -> Check {
         Phase::Updating(_) => (Check::Updating, None),
         Phase::Answered(st, _) => (check_of_status(st), Some(st.clone())),
     };
+    if !matches!(check, Check::Looking | Check::Updating) {
+        LAST_SHOWN.with(|c| c.set(check));
+    }
     FACTS.with(|f| *f.borrow_mut() = facts);
     PHASE.with(|p| *p.borrow_mut() = Some(phase.clone()));
     check
 }
 
-/// Seeds this page from a background signed-feed verdict without playing the manual butterfly flight.
+/// Seeds this page from a background signed-feed verdict without replaying the rise-in.
 pub fn from_watch_status(st: crate::updater::Status) -> Check {
     let check = check_of_status(&st);
+    if !matches!(check, Check::Looking | Check::Updating) {
+        LAST_SHOWN.with(|c| c.set(check));
+    }
     FACTS.with(|f| *f.borrow_mut() = Some(st));
     PHASE.with(|p| *p.borrow_mut() = None);
     check
@@ -109,7 +125,7 @@ pub fn content(v: &Values, w: f32, cx: &Ctx) -> Vec<Div> {
     });
     // Both sections in one stack: the page puts 30 between what it's given, Updates has 34.
     vec![column().w(z(w)).gap(z(34.0))
-        .child(section(Some(1), "Your copy", None, None, Some(your_copy(v, &check, w, s)), w, s))
+        .child(section(Some(1), "Your copy", None, None, Some(your_copy(v, &check, &installed, w, s)), w, s))
         .child(section(Some(2), "What's new", None, None, Some(version_notes(changelog, &installed, start.as_deref(), w, s)), w, s))]
 }
 
@@ -540,24 +556,369 @@ impl Check {
             Check::Cant => ("Can't update".into(), "This copy of Iris wasn't installed from its project folder, so it can't update itself.".into(), true),
         }
     }
+}
 
-    /// What the butterfly's letter says: Iris's line, the facts, and whether it's ticked.
-    fn letter(self) -> Option<(&'static str, Vec<(&'static str, String)>, bool)> {
-        let yours = ("yours", installed());
-        let (count, tag) = match facts() {
-            Some(crate::updater::Status::Behind(n, _)) => (n, "0.2.0".to_string()),
-            Some(crate::updater::Status::NewRelease(t, _, _)) => (2, t.trim_start_matches('v').to_string()),
-            Some(crate::updater::Status::RequiredRelease(t, _, _, _)) => (2, t.trim_start_matches('v').to_string()),
-            _ => (2, if self == Check::Required { "0.9.0" } else { "0.2.0" }.to_string()),
-        };
+/// Ink tone for the right-hand big figure on the Updates poster.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum FigTone {
+    Ink,
+    Pink,
+    Red,
+}
+
+impl FigTone {
+    fn rgb(self) -> Rgb8 {
         match self {
-            Check::UpToDate => Some(("nothing newer yet", vec![("newest", installed()), yours], true)),
-            Check::New => Some(("something new for you", vec![yours, ("new", if count == 1 { "1 change".into() } else { format!("{count} changes") })], false)),
-            Check::Release => Some(("fresh off the press", vec![("newest", tag), yours], false)),
-            Check::Required => Some(("time to update", vec![("newest", tag), yours], false)),
-            _ => None,
+            FigTone::Ink => hue::I12,
+            FigTone::Pink => ink::PINK_TEXT,
+            FigTone::Red => hue::RED_TEXT,
         }
     }
+}
+
+/// Pure content & visual spec for the inverted Updates poster across every `Check` state.
+#[derive(Clone, Debug, PartialEq)]
+struct PosterSpec {
+    /// Three staggered uppercase lines: (line 1, line 2 before star, line 3 inverted key word).
+    lines: (String, String, String),
+    /// Right-hand big figure (e.g. "0.10.0", "2", "?", "!").
+    figure: String,
+    /// Stacked uppercase micro-label lines beside the figure.
+    unit: Vec<String>,
+    /// Ink tone for `figure`.
+    fig_tone: FigTone,
+    /// Foot caption on the left beside the action button.
+    foot: String,
+    /// Error / urgent warning styling (red stair, red star, red printed inverted strip, red foot).
+    warning: bool,
+    /// Full accessible announcement for VoiceOver and `/verify`.
+    spoken: String,
+}
+
+impl PosterSpec {
+    fn of(
+        check: Check,
+        last_shown: Check,
+        installed_ver: &str,
+        facts: Option<&crate::updater::Status>,
+        today_label: &str,
+        can_self_install: bool,
+    ) -> Self {
+        let effective = if check == Check::Looking {
+            if matches!(last_shown, Check::Looking | Check::Updating) { Check::Idle } else { last_shown }
+        } else {
+            check
+        };
+        let (_, lead, _) = effective.words();
+        let mac_word = if crate::keys::is_mac() { "MAC" } else { "PC" };
+        let (count, tag) = match facts {
+            Some(crate::updater::Status::Behind(n, _)) => (*n, "0.10.0".to_string()),
+            Some(crate::updater::Status::NewRelease(t, _, _)) => (2, t.trim_start_matches('v').to_string()),
+            Some(crate::updater::Status::RequiredRelease(t, _, _, _)) => (2, t.trim_start_matches('v').to_string()),
+            _ => (2, if effective == Check::Required { "0.11.0" } else { "0.11.0" }.to_string()),
+        };
+
+        let mut spec = match effective {
+            Check::Idle | Check::Looking | Check::Updating => {
+                let foot = crate::words::w("The version on this Mac.").to_string();
+                PosterSpec {
+                    lines: ("IRIS".into(), "ON THIS".into(), mac_word.into()),
+                    figure: installed_ver.into(),
+                    unit: vec!["YOUR".into(), "COPY".into()],
+                    fig_tone: FigTone::Ink,
+                    spoken: format!("Iris {installed_ver}. {foot}"),
+                    foot,
+                    warning: false,
+                }
+            }
+            Check::UpToDate => PosterSpec {
+                lines: ("YOUR IRIS".into(), "IS THE".into(), "LATEST".into()),
+                figure: installed_ver.into(),
+                unit: vec!["YOURS".into(), "& LATEST".into()],
+                fig_tone: FigTone::Ink,
+                foot: format!("from GitHub · {today_label}"),
+                warning: false,
+                spoken: format!("Your Iris is the latest. Up to date, version {installed_ver}."),
+            },
+            Check::New => {
+                let noun = if count == 1 { "CHANGE" } else { "CHANGES" };
+                let noun_l = if count == 1 { "change" } else { "changes" };
+                let foot = "Iris installs it, then quits and reopens. About a minute.".to_string();
+                PosterSpec {
+                    lines: ("A NEW".into(), "IRIS IS".into(), "OUT".into()),
+                    figure: count.to_string(),
+                    unit: vec![noun.into(), "SINCE YOURS,".into(), installed_ver.to_uppercase()],
+                    fig_tone: FigTone::Pink,
+                    spoken: format!("A new Iris is out. {count} new {noun_l}. Ready to install."),
+                    foot,
+                    warning: false,
+                }
+            }
+            Check::Release => {
+                let foot = if can_self_install {
+                    "Update & reopen to get it. Your settings stay.".to_string()
+                } else {
+                    crate::words::ws(lead)
+                };
+                PosterSpec {
+                    lines: ("A NEW".into(), "IRIS IS".into(), "OUT".into()),
+                    figure: tag.clone(),
+                    unit: vec!["LATEST".into(), format!("YOURS {}", installed_ver.to_uppercase())],
+                    fig_tone: FigTone::Pink,
+                    spoken: format!("A new Iris is out, version {tag}. {foot}"),
+                    foot,
+                    warning: false,
+                }
+            }
+            Check::Required => PosterSpec {
+                lines: ("UPDATE".into(), "IRIS".into(), "NEEDED".into()),
+                figure: tag.clone(),
+                unit: vec!["LATEST".into(), format!("YOURS {}", installed_ver.to_uppercase())],
+                fig_tone: FigTone::Red,
+                spoken: format!("Update Iris needed, version {tag}. {lead}"),
+                foot: lead,
+                warning: true,
+            },
+            Check::Recalled => PosterSpec {
+                lines: ("UPDATE".into(), "IRIS".into(), "NEEDED".into()),
+                figure: "!".into(),
+                unit: vec!["FIX ON".into(), "THE WAY".into()],
+                fig_tone: FigTone::Red,
+                spoken: format!("Update needed. {lead}"),
+                foot: lead,
+                warning: true,
+            },
+            Check::Failed => {
+                let clean_lead = lead
+                    .strip_prefix("Couldn't reach GitHub. ")
+                    .or_else(|| lead.strip_prefix("Couldn’t reach GitHub. "))
+                    .unwrap_or(&lead)
+                    .to_string();
+                PosterSpec {
+                    lines: ("COULDN'T".into(), "REACH".into(), "GITHUB".into()),
+                    figure: "?".into(),
+                    unit: vec!["LATEST".into(), "UNKNOWN".into()],
+                    fig_tone: FigTone::Red,
+                    spoken: format!("Couldn't reach GitHub. {clean_lead}"),
+                    foot: clean_lead,
+                    warning: true,
+                }
+            }
+            Check::Cant => PosterSpec {
+                lines: ("CAN'T".into(), "UPDATE".into(), "ITSELF".into()),
+                figure: installed_ver.into(),
+                unit: vec!["ON THIS".into(), mac_word.into()],
+                fig_tone: FigTone::Ink,
+                spoken: format!("Can't update. {lead}"),
+                foot: lead,
+                warning: true,
+            },
+        };
+
+        if check == Check::Looking {
+            spec.foot = "Looking on GitHub…".into();
+            spec.spoken = "Looking on GitHub for a new Iris.".into();
+            spec.warning = false;
+        }
+        spec
+    }
+}
+
+/// Today formatted as `"18 Dec"` in the user's local clock for the UpToDate foot line.
+fn today_short() -> String {
+    use chrono::Datelike;
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let now = chrono::Local::now();
+    format!("{} {}", now.day(), MONTHS[now.month0() as usize])
+}
+
+/// Responsive layout metrics for the inverted poster inside a column `w` points wide.
+#[derive(Clone, Copy, Debug)]
+struct PosterLayout {
+    stair_size: f32,
+    fig_size: f32,
+    step_indent: f32,
+    stacked: bool,
+}
+
+/// Computes poster type sizes and whether the figure stacks below the stair on narrow windows
+/// (such as Settings at its 680 pt minimum width) so text never clips or collides.
+fn poster_layout(spec: &PosterSpec, w: f32) -> PosterLayout {
+    let base_stair = 44.0f32;
+    let base_fig = 62.0f32;
+    let measure = |sz: f32, fsz: f32| -> (f32, f32) {
+        let tr = -0.005 * sz;
+        let indent = sz;
+        let pad_x = (sz * 0.25).round().max(8.0);
+        let sm = crate::star::headline_metrics(sz * 0.88);
+        let l1 = martian_w(&spec.lines.0, sz, 600.0, 75.0, tr);
+        let l2 = indent + martian_w(&spec.lines.1, sz, 600.0, 75.0, tr) + (sz * 0.24).round() + sm.width;
+        let l3 = indent * 2.0 + martian_w(&spec.lines.2, sz, 600.0, 75.0, tr) + pad_x;
+        let stair_w = l1.max(l2).max(l3);
+
+        let num_w = martian_w(&spec.figure, fsz, 500.0, 75.0, -0.01 * fsz);
+        let unit_sz = (9.5 * (fsz / base_fig).clamp(0.85, 1.0)).max(8.5);
+        let unit_w = spec
+            .unit
+            .iter()
+            .map(|u| martian_w(u, unit_sz, 450.0, 100.0, 0.4))
+            .fold(0.0f32, f32::max);
+        let fig_w = num_w + 8.0 + unit_w;
+        (stair_w, fig_w)
+    };
+
+    let (sw0, fw0) = measure(base_stair, base_fig);
+    let gap = 22.0f32;
+    let total0 = sw0 + gap + fw0;
+    if total0 <= w {
+        return PosterLayout { stair_size: base_stair, fig_size: base_fig, step_indent: base_stair, stacked: false };
+    }
+    let ratio = ((w - gap) / (sw0 + fw0)).clamp(0.55, 1.0);
+    if ratio >= 0.72 {
+        let sz = (base_stair * ratio).floor();
+        let fsz = (base_fig * ratio).floor();
+        return PosterLayout { stair_size: sz, fig_size: fsz, step_indent: sz, stacked: false };
+    }
+    // Very narrow pane: fit the stair generously and place the figure cleanly underneath.
+    let stair_ratio = ((w - 4.0) / sw0).clamp(0.62, 0.90);
+    let sz = (base_stair * stair_ratio).floor();
+    let fig_ratio = ((w - 4.0) / fw0).clamp(0.68, 0.85);
+    let fsz = (base_fig * fig_ratio).floor();
+    PosterLayout { stair_size: sz, fig_size: fsz, step_indent: (sz * 0.90).round(), stacked: true }
+}
+
+/// Condensed bold Martian Mono word knocked out in warm paper (`ink::PAPER`) on a riso-printed
+/// dark ink strip (`ink::INK`, or `ink::RED` on warning states), matching #9 Inverted.
+/// Returns `(element, total_box_width, pad_x)` so callers can overhang `pad_x` left of the
+/// stair diagonal while the first glyph stays dead on the `2 * step_indent` line.
+fn inverted_word(word: &str, size: f32, strip_ink: Rgb8, scale: f32) -> (Div, f32, f32) {
+    let tracking = -0.005 * size;
+    let pad_x = (size * 0.25).round().max(8.0);
+    let pad_y = (size * 0.14).round().max(4.0);
+    let raw = martian_path(word, size, 600.0, 75.0, tracking, 0.0, 0.0);
+    let (glyph_w, glyph_h, left, top) = match &raw {
+        Some(p) => {
+            let b = p.bounds();
+            (b.width().max(1.0), b.height().max(1.0), b.left(), b.top())
+        }
+        None => (martian_w(word, size, 600.0, 75.0, tracking).max(1.0), (size * 0.73).round(), 0.0, -(size * 0.73).round()),
+    };
+    let box_w = (glyph_w + 2.0 * pad_x).ceil();
+    let box_h = (glyph_h + 2.0 * pad_y).ceil();
+    let dx = (box_w - glyph_w) / 2.0 - left;
+    let dy = (box_h - glyph_h) / 2.0 - top;
+
+    let plate = Plate { w: box_w, h: box_h, scale };
+    let key = format!(
+        "updates-inv2-{word}-{}-{:02x}{:02x}{:02x}",
+        (size * 10.0).round() as i32,
+        strip_ink.0,
+        strip_ink.1,
+        strip_ink.2
+    );
+    let img = riso::cached(key, &plate, || {
+        // Printed riso strip — never a flat fill (DESIGN.md, "Printed, never flat").
+        let rect = Rect::from_xywh(0.0, 0.0, box_w, box_h)
+            .map(PathBuilder::from_rect)
+            .expect("non-empty inverted strip rect");
+        let clip = plate.fill(&rect);
+        let mut rgba = riso::print(&plate, strip_ink, 913, &clip, 1.0);
+
+        // Knock out the condensed uppercase letters in warm paper white (`ink::PAPER`),
+        // optically centered from the measured glyph bounds so top/bottom & left/right margins match.
+        if let Some(text_p) = raw.as_ref().and_then(|p| p.clone().transform(Transform::from_translate(dx, dy))) {
+            let mut gmask = plate.mask();
+            gmask.fill_path(&text_p, FillRule::Winding, true, plate.transform());
+            let paper = ink::PAPER;
+            for (px, &g) in rgba.chunks_exact_mut(4).zip(gmask.data()) {
+                if g == 0 {
+                    continue;
+                }
+                let a = g as f32 / 255.0;
+                px[0] = (px[0] as f32 * (1.0 - a) + paper.0 as f32 * a).round() as u8;
+                px[1] = (px[1] as f32 * (1.0 - a) + paper.1 as f32 * a).round() as u8;
+                px[2] = (px[2] as f32 * (1.0 - a) + paper.2 as f32 * a).round() as u8;
+                px[3] = 255;
+            }
+        }
+        rgba
+    });
+    (sized(box_w, box_h).child(at(printed(box_w, box_h, &img), 0.0, 0.0)), box_w, pad_x)
+}
+
+/// One step of the staggered poster entrance (`idx` in 0..3): returns `(opacity, y_offset_pt)`.
+fn step_entrance(elapsed: Option<f64>, idx: usize) -> (f32, f32) {
+    let Some(t) = elapsed else {
+        return (1.0, 0.0);
+    };
+    let delay = idx as f64 * 0.045;
+    let u = ((t - delay) / 0.24).clamp(0.0, 1.0);
+    let e = crate::page::ease_out(u) as f32;
+    (e, (1.0 - e) * 6.0)
+}
+
+/// Renders the three-step condensed caps stair with the canonical brand star on line 2 and the
+/// riso-printed inverted ink strip on line 3.
+fn poster_stair(spec: &PosterSpec, layout: PosterLayout, elapsed: Option<f64>, dimmed: bool, scale: f32) -> Div {
+    let sz = layout.stair_size;
+    let tr = -0.005 * sz;
+    let line_h = (sz * 0.98).round();
+    let text_ink = if spec.warning { hue::RED_TEXT } else { hue::I12 };
+    let star_ink = if spec.warning { hue::RED_TEXT } else { ink::PINK_TEXT };
+    let strip_ink = if spec.warning { ink::RED } else { ink::INK };
+
+    // Line 1: left-aligned condensed bold caps.
+    let (l1_el, _) = martian_line(&spec.lines.0, sz, 600.0, 75.0, tr, line_h, text_ink, scale);
+    let (op0, dy0) = step_entrance(elapsed, 0);
+    let row0 = div().relative().top(z(dy0)).opacity(op0).child(l1_el);
+
+    // Line 2: indented one step, with Iris's single canonical brand star optically centered on cap height.
+    let (l2_el, _) = martian_line(&spec.lines.1, sz, 600.0, 75.0, tr, line_h, text_ink, scale);
+    let (star_el, star_m) = crate::star::headline(sz * 0.88, star_ink, scale);
+    let base = mono_base(sz, line_h);
+    let cap_mid = base - sz * 0.365;
+    let star_top = (cap_mid - star_m.side / 2.0).max(0.0);
+    let (op1, dy1) = step_entrance(elapsed, 1);
+    let row1 = row()
+        .relative()
+        .top(z(dy1))
+        .opacity(op1)
+        .pl(z(layout.step_indent))
+        .gap(z((sz * 0.24).round()))
+        .items_start()
+        .child(l2_el)
+        .child(div().pt(z(star_top)).child(star_el));
+
+    // Line 3: indented two steps, with the riso-printed inverted strip overhanging `pad_x` to the left
+    // so the knocked-out letters themselves align strictly with the `2 * step_indent` diagonal.
+    let (inv_el, _, pad_x) = inverted_word(&spec.lines.2, sz, strip_ink, scale);
+    let (op2, dy2) = step_entrance(elapsed, 2);
+    let row2 = div()
+        .relative()
+        .top(z(dy2))
+        .opacity(op2)
+        .pt(z(3.0))
+        .pl(z((layout.step_indent * 2.0 - pad_x).max(0.0)))
+        .child(inv_el);
+
+    let stair = column().child(row0).child(row1).child(row2);
+    if dimmed { stair.opacity(0.30) } else { stair }
+}
+
+/// Renders the right-hand big condensed figure (`0.10.0`, `3`, `?`, `!`) beside its stacked
+/// uppercase micro-label (`YOURS & LATEST`, etc.).
+fn poster_figure(spec: &PosterSpec, layout: PosterLayout, dimmed: bool, scale: f32) -> Div {
+    let fsz = layout.fig_size;
+    let fig_h = (fsz * 0.88).round();
+    let (num_el, _) = martian_line(&spec.figure, fsz, 500.0, 75.0, -0.01 * fsz, fig_h, spec.fig_tone.rgb(), scale);
+    let unit_sz = (9.5 * (fsz / 62.0).clamp(0.85, 1.0)).max(8.5);
+    let unit_ts = martian(unit_sz, 450).tracked(0.4);
+    let mut unit_col = column().pt(z(4.0));
+    for line in &spec.unit {
+        unit_col = unit_col.child(t(line.clone(), unit_ts, hue::I10));
+    }
+    let fig = row().gap(z(8.0)).items_start().child(num_el).child(unit_col);
+    if dimmed { fig.opacity(0.30) } else { fig }
 }
 
 const UPDATES_BAND: crate::slip::StatusBandSpec = crate::slip::StatusBandSpec {
@@ -587,7 +948,7 @@ fn updating_band(
         &UPDATES_BAND,
         title,
         format!("{title}. {caption_text}"),
-        garden::Stage::Watering,
+        crate::garden::Stage::Watering,
         frac,
         Some(frac),
         garden_t,
@@ -612,10 +973,9 @@ fn updating_band(
     col
 }
 
-fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
+fn your_copy(v: &Values, check: &Check, installed_ver: &str, w: f32, s: f32) -> Div {
     use crate::controls::{self as c, Button};
     let live = crate::interact::get().filter(|l| l.view.is_some());
-    let moment = live.as_ref().and_then(|l| PHASE.with(|p| p.borrow().as_ref().and_then(|p| crate::page::Moment::of(p, l.reduce_motion))));
     let install_active = v.install_phase.as_ref().filter(|p| p.is_user_visible_progress());
 
     let mut c_col = if let Some(ip) = install_active {
@@ -645,27 +1005,51 @@ fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
         });
         updating_band(&title, &lead, Some(frac), None, v.garden_t, w, s)
     } else {
-        // Live, the answer waits for the letter (`UpdateCheckScene.Beat`): the title is written in
-        // 0.9 s after it, the line under it 1.15 s, the button 1.25 s. If an install attempt has
-        // already failed, skip the "Looking…" beat so the header never contradicts the error below.
-        let install_failed = matches!(v.install_phase, Some(crate::update_install::InstallPhase::Failed { .. }));
-        let before = |beat: f64| !install_failed && moment.and_then(|m| m.a).is_some_and(|a| a < beat);
-        let (title, lead, warning) = check.words();
-        let (looking_title, looking_lead, _) = Check::Looking.words();
-        let (title, warning) = if before(0.9) { (looking_title, false) } else { (title, warning) };
-        let lead = if before(1.15) { looking_lead } else { lead };
-        let button_check = if before(1.25) { Check::Looking } else { *check };
+        let current_facts = facts();
+        let can_self_install = matches!(
+            current_facts,
+            Some(crate::updater::Status::NewRelease(_, _, Some(_)))
+                | Some(crate::updater::Status::RequiredRelease(_, _, Some(_), _))
+        );
+        let last_shown = LAST_SHOWN.with(|c| c.get());
+        let spec = PosterSpec::of(*check, last_shown, installed_ver, current_facts.as_ref(), &today_short(), can_self_install);
+        let layout = poster_layout(&spec, w);
+        let dimmed = *check == Check::Looking;
+        let elapsed = live.as_ref().and_then(|l| {
+            if l.reduce_motion || v.light_mode || crate::driven::on() {
+                return None;
+            }
+            PHASE.with(|p| match p.borrow().as_ref() {
+                Some(crate::updater::Phase::Answered(_, since)) => {
+                    let e = since.elapsed().as_secs_f64();
+                    (e < POSTER_ANIM_SECS).then_some(e)
+                }
+                _ => None,
+            })
+        });
+
         let ask = crate::interact::act(|window, cx| {
             crate::updater::start(cx);
             window.refresh();
         });
-        let button: Option<(gpui::AnyElement, f32)> = match &button_check {
+        let button: Option<(gpui::AnyElement, f32)> = match check {
             Check::Idle => Some(c::button(&Button::primary("Check for updates").id("update-check"), s, ask)),
-            // While it looks, the button waits in place (`TactileButton(loading:)`).
-            Check::Looking => Some(c::button(&Button::primary("Looking…").loading(true).enabled(false).reserve("Check for updates").id("update-check"), s, ask)),
+            Check::Looking => {
+                let reserve = if last_shown == Check::Idle { "Check for updates" } else { "Check again" };
+                let btn = if last_shown == Check::Idle {
+                    Button::primary("Looking…").loading(true).enabled(false).reserve(reserve).id("update-check")
+                } else {
+                    Button::secondary("Looking…").loading(true).enabled(false).reserve(reserve).id("update-check")
+                };
+                Some(c::button(&btn, s, ask))
+            }
             Check::Updating => None,
-            // A downloaded copy installs the release itself when it can; else its page.
-            Check::Release | Check::Required => match facts() {
+            Check::New => Some(c::button(
+                &Button::primary("Update & reopen").id("update-install"),
+                s,
+                crate::interact::act(|_, cx| crate::updater::install(cx)),
+            )),
+            Check::Release | Check::Required => match current_facts.clone() {
                 Some(crate::updater::Status::NewRelease(tag, _, Some(zip)))
                 | Some(crate::updater::Status::RequiredRelease(tag, _, Some(zip), _)) => {
                     let label = if v.update_staged { "Install & reopen" } else { "Update & reopen" };
@@ -690,52 +1074,65 @@ fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
             },
             Check::UpToDate | Check::Recalled => Some(c::button(&Button::secondary("Check again").id("update-again"), s, ask)),
             Check::Failed => Some(c::button(&Button::secondary("Try again").id("update-retry"), s, ask)),
-            Check::New | Check::Cant => None,
+            Check::Cant => None,
         };
-        let mut actions = row().gap(z(12.0)).items_center();
-        let mut actions_w = 0.0;
-        // Live, the scene plays from the check's clocks (the bud grows on the click, the
-        // butterfly flies off and comes back with the letter); else its settled moment.
-        match (&live, moment) {
-            (Some(l), Some(m)) if *check != Check::Idle => {
-                actions = actions.child(wide_scene(*check, l, &m, s));
-                actions_w += SCENE.0;
+
+        let stair_el = poster_stair(&spec, layout, elapsed, dimmed, s);
+        let fig_el = poster_figure(&spec, layout, dimmed, s);
+        let top = if layout.stacked {
+            column().w(z(w)).gap(z(12.0)).child(stair_el).child(fig_el)
+        } else {
+            row().w(z(w)).justify_between().items_end().gap(z(20.0)).child(stair_el).child(fig_el)
+        };
+        let top = top.id("update-answer").role(Role::Label).aria_label(spec.spoken.clone());
+
+        let foot_ink = if spec.warning { hue::RED_TEXT } else { hue::I10 };
+        let foot = match button {
+            Some((btn_el, btn_w)) => {
+                let avail = w - btn_w - 16.0;
+                if avail >= 140.0 {
+                    row()
+                        .w(z(w))
+                        .pt(z(16.0))
+                        .justify_between()
+                        .items_center()
+                        .gap(z(16.0))
+                        .child(para_floor(&spec.foot, caption(), foot_ink, avail))
+                        .child(btn_el)
+                } else {
+                    column()
+                        .w(z(w))
+                        .pt(z(14.0))
+                        .gap(z(10.0))
+                        .child(para_floor(&spec.foot, caption(), foot_ink, w))
+                        .child(div().flex_none().child(btn_el))
+                }
             }
-            _ if !matches!(check, Check::Idle | Check::Looking) => {
-                actions = actions.child(sized(SCENE.0, SCENE.1).child(at(scene(check, s), 0.0, 0.0)));
-                actions_w += SCENE.0;
-            }
-            _ => {}
+            None => div().w(z(w)).pt(z(16.0)).child(para_floor(&spec.foot, caption(), foot_ink, w)),
+        };
+
+        let mut col = column()
+            .w(z(w))
+            .gap(z(12.0))
+            .child(column().w(z(w)).pt(z(16.0)).pb(z(8.0)).child(top).child(foot));
+
+        if *check == Check::New {
+            col = col.child(
+                column()
+                    .w(z(w))
+                    .gap(z(12.0))
+                    .pt(z(2.0))
+                    .child(hairline(311, w))
+                    .child(update_changes_list(
+                        &match current_facts {
+                            Some(crate::updater::Status::Behind(_, subjects)) => subjects,
+                            _ => vec!["The menu bar flower in pen".into(), "Names each fix in the margin".into()],
+                        },
+                        w,
+                    )),
+            );
         }
-        match button {
-            Some((b, bw)) => {
-                actions = actions.child(b);
-                actions_w += bw + if actions_w > 0.0 { 12.0 } else { 0.0 };
-            }
-            // No button once the letter has opened: its empty slot still takes the stack's spacing.
-            None => {
-                actions = actions.child(div().flex_none().w(z(0.0)));
-                actions_w += 12.0;
-            }
-        }
-        let title_ink = if warning { hue::RED_TEXT } else { hue::I12 };
-        let spoken = format!("{title}. {lead}");
-        let words_w = (w - actions_w - 16.0).max(100.0);
-        let words = column().gap(z(3.0)).w(z(words_w))
-            .child(t(title, body(), title_ink))
-            .child(para_floor(&lead, caption(), hue::I10, words_w));
-        // Heard as Swift's Text is: the answer's title and lead.
-        let words = words.id("update-answer").role(Role::Label).aria_label(spoken);
-        let the_row = row().w(z(w)).gap(z(16.0)).items_center().child(words).child(actions);
-        let mut col = column().w(z(w)).gap(z(12.0)).child(the_row);
-        if *check == Check::New && !before(1.15) {
-            // The section's content is padded 2 on top, each of its views (the row and this).
-            col = col.child(column().w(z(w)).gap(z(12.0)).pt(z(2.0)).child(hairline(311, w))
-                .child(update_changes(&match facts() {
-                    Some(crate::updater::Status::Behind(_, subjects)) => subjects,
-                    _ => vec!["The menu bar flower in pen".into(), "Names each fix in the margin".into()],
-                }, w, s)));
-        }
+
         if !matches!(check, Check::Looking | Check::UpToDate) {
             if let Some(crate::update_install::InstallPhase::Failed { message, manual_url, .. }) = &v.install_phase {
                 let url = manual_url.clone();
@@ -755,13 +1152,7 @@ fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
             } else if let Some(err) = &v.last_install_error
                 && !matches!(check, Check::Failed)
             {
-                // Avoid duplicating the Download button if the primary button right above is already Download.
-                let primary_is_download = matches!(button_check, Check::Release | Check::Required)
-                    && !matches!(
-                        facts(),
-                        Some(crate::updater::Status::NewRelease(_, _, Some(_)))
-                            | Some(crate::updater::Status::RequiredRelease(_, _, Some(_), _))
-                    );
+                let primary_is_download = matches!(check, Check::Release | Check::Required) && !can_self_install;
                 if primary_is_download {
                     col = col.child(para_floor(err, caption(), hue::RED_TEXT, w));
                 } else {
@@ -814,8 +1205,8 @@ fn your_copy(v: &Values, check: &Check, w: f32, s: f32) -> Div {
     c_col
 }
 
-/// `UpdateChanges`: each change ticked off in pink, what happens next, and the button.
-fn update_changes(lines_: &[String], w: f32, s: f32) -> Div {
+/// Each change waiting in a local git checkout, ticked off in pink.
+fn update_changes_list(lines_: &[String], w: f32) -> Div {
     let base = 12.5 + (line_box(12.5, MONO_LINE) - 12.5 * MONO_LINE) / 2.0;
     let mut list = column().gap(z(8.0));
     for line in lines_.iter().take(5) {
@@ -825,176 +1216,10 @@ fn update_changes(lines_: &[String], w: f32, s: f32) -> Div {
             .child(sized(12.0, 9.0).mt(z(base - 9.0)).child(drawn(12.0, 9.0, pen::hand_tick(12.0, 9.0), Some(1.8), col(ink::PINK_TEXT))))
             .child(lines(&ls, body(), hue::I11, body().line)));
     }
-    use crate::controls::{self as c, Button};
-    let (button, _) = c::button(&Button::primary("Update & reopen").compact().id("update-install"), s, crate::interact::act(|_, cx| crate::updater::install(cx)));
-    column().gap(z(10.0))
-        .child(list)
-        .child(div().flex_none().py(z(2.0)).child(pen_rule(61, w, crate::riso::over(hue::I12, 0.3, ink::PAPER), 1.0)))
-        .child(para_out("Iris installs it, then quits and reopens. About a minute.", caption(), hue::I10, w))
-        .child(div().flex_none().pt(z(2.0)).child(button))
+    list
 }
 
-// MARK: - The letter from GitHub (`UpdateCheckScene`, wide, settled)
-
-/// The settled moment: 2 s after the answer (the Settings snapshots answer 2 s before they draw).
-const A: f64 = 2.0;
-/// The storyboard's clock (`Date(timeIntervalSince1970: 4.8)` as reference time), for the
-/// wings' slow beat.
-const NOW_REF: f64 = 4.8 - 978_307_200.0;
-
-const SCENE: (f32, f32) = (222.0, 100.0);
-const ROOT: (f32, f32) = (188.0, 100.0);
-const BUD: f32 = 50.0;
-const LETTER_AT: (f32, f32) = (78.0, 54.0);
-const LETTER: (f32, f32) = (156.0, 80.0);
-const SKY: (f32, f32, f32, f32) = (116.0, 6.0, 134.0, 100.0);
-
-/// The live scene (`UpdateCheckScene`, wide) at moment `m`.
-fn wide_scene(check: Check, live: &crate::interact::Live, m: &crate::page::Moment, scale: f32) -> Div {
-    let facts = check.letter().map(|(_, rows, _)| rows.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>().join("|")).unwrap_or_default();
-    let sky_ = move |clears: f64, sun_up: f64, drift: f64| crate::page::sky_patch(SKY.2, SKY.3, clears, sun_up, drift, scale);
-    let bottom = move |sh: &mut Sheet, at_: Transform| letter_bottom_into(sh, at_, check, scale, false);
-    let top = move |sh: &mut Sheet, at_: Transform| letter_top_into(sh, at_, check, scale);
-    let tick = check.letter().is_some_and(|l| l.2).then(tick_place);
-    let ring = move |sh: &mut Sheet, at_: Transform, drawn: f64, q: f64| ring_drawn(sh, at_.pre_translate(LETTER_AT.0 + 40.0 - 18.0, LETTER_AT.1 - 4.0 - 18.0), 36.0, drawn, q, scale);
-    let art = crate::page::Art { key: format!("wide-{check:?}-{facts}"), sky: &sky_, bottom: &bottom, top: &top, tick, ring: &ring };
-    crate::page::scene_element(&crate::page::WIDE, m, &art, live, scale)
-}
-
-/// The whole scene printed once (the letter and the ring are turned): its picture spills past
-/// the scene's frame (the sky reaches past its right edge), so it's `SCENE` plus room round it.
-fn scene(check: &Check, scale: f32) -> Div {
-    let check = *check;
-    // The letter's facts (how many changes, which version) are part of the picture.
-    let facts = check.letter().map(|(_, rows, _)| rows.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>().join("|")).unwrap_or_default();
-    turned(format!("settings-letter-scene-{check:?}-{facts}"), SCENE.0, SCENE.1, 30.0, 0.0, scale, move |sh| scene_into(sh, check, scale))
-}
-
-fn scene_into(sh: &mut Sheet, check: Check, scale: f32) {
-    use crate::page::{ease_in_out, ease_out, seg};
-    let failed = matches!(check, Check::Failed | Check::Cant | Check::Recalled);
-    let open = if failed { 0.0 } else { ease_out(seg(A, 1.15, 0.45)) };
-    let clears = if failed { 0.0 } else { ease_in_out(seg(A, 1.15 - 0.35, 0.9)) };
-    let sun_up = if failed { 0.0 } else { ease_out(seg(A, 1.15, 0.8)) };
-    let drift = (NOW_REF * 0.7).sin() * 3.0;
-    let resting_wings = 0.45 + 0.2 * (NOW_REF * 2.4).sin().max(0.0);
-    let perch = (ROOT.0 + 4.0, ROOT.1 - BUD - open as f32 * 4.0);
-    let id = Transform::identity();
-
-    let sky_rgba = crate::page::sky_patch(SKY.2, SKY.3, clears, sun_up, drift, scale);
-    sh.picture(&sky_rgba, SKY.2, SKY.3, SKY.0, SKY.1);
-
-    // The flower: the bud, or the bloom it opened into.
-    let art = garden::flower_raw(open >= 1.0, scale);
-    sh.picture_at(&art.1, art.0, art.0, BUD, BUD, id.pre_translate(ROOT.0 - BUD / 2.0, ROOT.1 - BUD), 1.0);
-
-    if failed {
-        ring_into(sh, id.pre_translate(LETTER_AT.0 + 40.0 - 18.0, LETTER_AT.1 - 4.0 - 18.0), scale);
-    } else {
-        let (lw, lh) = LETTER;
-        let lean = id.pre_translate(LETTER_AT.0 - lw / 2.0, LETTER_AT.1 - lh / 2.0).pre_concat(Transform::from_rotate_at(-3.0, lw / 2.0, lh / 2.0));
-        letter_into(sh, lean, check, scale);
-    }
-
-    let b = 22.0f32;
-    let wings = garden::butterfly_raw();
-    let at_ = id.pre_translate(perch.0 - b / 2.0 + b * (1.0 - resting_wings as f32) / 2.0, perch.1 - b / 2.0);
-    sh.sprite_at(&wings.1, wings.0, wings.0, b * resting_wings as f32, b, at_, 1.0);
-}
-
-/// Today as "17 NOV" (`d MMM`, en_GB, upper-cased), from the clock.
-fn today() -> String {
-    use chrono::Datelike;
-    const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-    let now = chrono::Utc::now();
-    format!("{} {}", now.day(), MONTHS[now.month0() as usize])
-}
-
-/// The opened letter (`LetterView`, wide), drawn through `at`: who it's from and Iris's line on
-/// the top half, the facts and the tick on the bottom.
-fn letter_into(sh: &mut Sheet, at_: Transform, check: Check, scale: f32) {
-    if check.letter().is_none() {
-        return;
-    }
-    let half = LETTER.1 / 2.0;
-    letter_bottom_into(sh, at_.pre_translate(0.0, half), check, scale, true);
-    letter_top_into(sh, at_.pre_translate(0.0, 0.0), check, scale);
-}
-
-/// A half of the letter's paper with its crema shadow printed off register, through `t_`.
-fn half_sheet(sh: &mut Sheet, t_: Transform, seed: i64, scale: f32) {
-    let (w, h) = LETTER;
-    let half = h / 2.0;
-    let plate = Plate { w, h: half, scale };
-    let mask = plate.fill(&pen::hand_rect(seed, 0.35, 0.0, true, 0.0, 0.0, w, half).skia().unwrap());
-    let crema = riso::print(&plate, ink::CREMA, seed, &mask, 1.0);
-    let (pw, ph) = plate.px();
-    sh.picture_at(&crema, pw, ph, w, half, t_.pre_translate(1.5, 1.5), 1.0);
-    sh.fill_at(&pen::hand_rect(seed, 0.35, 0.0, true, 0.0, 0.0, w, half).skia().unwrap(), t_, ink::PAPER, 1.0);
-}
-
-fn half_outline(sh: &mut Sheet, t_: Transform, seed: i64) {
-    let (w, h) = LETTER;
-    sh.stroke_at(&pen::hand_rect(seed + 9, 0.35, 2.5, false, 0.0, 0.0, w, h / 2.0).skia().unwrap(), t_, 1.1, hue::I12);
-}
-
-/// Where the tick sits on the bottom half (x, y, w, h).
-fn tick_place() -> (f32, f32, f32, f32) {
-    (LETTER.0 - 10.0 - 20.0, (LETTER.1 / 2.0 - 15.0) / 2.0, 20.0, 15.0)
-}
-
-/// The bottom half through `bottom` (its own top left): the facts, and the tick when
-/// `with_tick` (the live scene draws it in itself).
-fn letter_bottom_into(sh: &mut Sheet, bottom: Transform, check: Check, scale: f32, with_tick: bool) {
-    let half = LETTER.1 / 2.0;
-    let Some((_, rows, ticked)) = check.letter() else { return };
-    half_sheet(sh, bottom.pre_translate(0.0, 0.0), 61, scale);
-    let fs = martian(9.5, 450);
-    let fh = rows.len() as f32 * fs.line + (rows.len() as f32 - 1.0) * 2.0;
-    let mut y = (half - fh) / 2.0;
-    for (name, value) in &rows {
-        let b = y + mono_base(9.5, fs.line);
-        if let Some(p) = raster::text_path(fs.bytes, 9.5, name, 10.0, b, 0.0) {
-            sh.fill_at(&p, bottom, hue::I10, 1.0);
-        }
-        if let Some(p) = raster::text_path(fs.bytes, 9.5, value, 60.0, b, 0.0) {
-            sh.fill_at(&p, bottom, hue::I12, 1.0);
-        }
-        y += fs.line + 2.0;
-    }
-    if ticked && with_tick {
-        let (tx, ty, tw, th) = tick_place();
-        sh.stroke_at(&pen::hand_tick(tw, th).skia().unwrap(), bottom.pre_translate(tx, ty), 2.4, ink::PINK_TEXT);
-    }
-    half_outline(sh, bottom.pre_translate(0.0, 0.0), 61);
-}
-
-/// The top half through `at_`: who it's from, and Iris's line in brush.
-fn letter_top_into(sh: &mut Sheet, at_: Transform, check: Check, scale: f32) {
-    let (w, h) = LETTER;
-    let half = h / 2.0;
-    let Some((line, _, _)) = check.letter() else { return };
-    half_sheet(sh, at_.pre_translate(0.0, 0.0), 62, scale);
-    let from = martian(8.5, 450);
-    if let Some(p) = raster::text_path(from.bytes, 8.5, &format!("FROM GITHUB · {}", today()), 10.0, 6.0 + mono_base(8.5, from.line), 0.5) {
-        sh.fill_at(&p, at_, hue::I10, 1.0);
-    }
-    let size = 17.0 * ((w - 20.0) / brush_w(line, 17.0)).clamp(0.8, 1.0);
-    let lh = line_box(size, BRUSH_LINE);
-    let top = 6.0 + from.line + 1.0;
-    if let Some(p) = raster::text_path(CAVEAT, size, line, 10.0, top + (lh - size * BRUSH_LINE) / 2.0 + size * BRUSH_ASCENT, 0.0) {
-        sh.fill_at(&p, at_, hue::I12, 1.0);
-    }
-    let i8: Rgb8 = (0xA3, 0x95, 0x8B);
-    sh.stroke_at(&pen::hand_line(64, 0.4, 0.0, 0.5, w - 8.0).skia().unwrap(), at_.pre_translate(4.0, half - 1.0), 0.8, i8);
-    half_outline(sh, at_.pre_translate(0.0, 0.0), 62);
-}
-
-/// Back empty-handed: a red brush ring round "?" (`BrushRing(rgb: Riso.red, seed: 19)`), turned
-/// 6°, drawn through `at` into its 36-point frame.
-fn ring_into(sh: &mut Sheet, at_: Transform, scale: f32) {
-    ring_drawn(sh, at_, 36.0, 1.0, 1.0, scale);
-}
+// MARK: - Red brush ring round "?" (used by the menu bar slip's compact Updates sub-page)
 
 /// The ring `d` points across, drawn `drawn` of the way round, the "?" at `q` opacity.
 pub fn ring_drawn(sh: &mut Sheet, at_: Transform, d: f32, drawn: f64, q: f64, scale: f32) {
@@ -1093,5 +1318,50 @@ Older detail.
                 assert!(!detail.is_empty(), "issue {} chapter '{heading}' missing detail line", issue.version);
             }
         }
+    }
+
+    #[test]
+    fn inverted_poster_spec_covers_every_state_and_verify_accessibility() {
+        use super::{Check, FigTone, PosterSpec, poster_layout};
+        use crate::updater::Status;
+
+        let up = PosterSpec::of(Check::UpToDate, Check::Idle, "0.10.0", Some(&Status::UpToDate), "18 Dec", false);
+        assert_eq!(up.lines, ("YOUR IRIS".into(), "IS THE".into(), "LATEST".into()));
+        assert_eq!(up.figure, "0.10.0");
+        assert_eq!(up.unit, vec!["YOURS", "& LATEST"]);
+        assert_eq!(up.foot, "from GitHub · 18 Dec");
+        assert!(!up.warning);
+        assert!(up.spoken.to_lowercase().contains("up to date"));
+
+        let looking = PosterSpec::of(Check::Looking, Check::UpToDate, "0.10.0", None, "18 Dec", false);
+        assert_eq!(looking.lines, up.lines, "Looking keeps the last poster dimmed in place");
+        assert_eq!(looking.foot, "Looking on GitHub…");
+
+        let rel = PosterSpec::of(
+            Check::Release,
+            Check::Idle,
+            "0.10.0",
+            Some(&Status::NewRelease("v0.11.0".into(), "https://example.invalid".into(), Some("https://example.invalid/Iris.zip".into()))),
+            "18 Dec",
+            true,
+        );
+        assert_eq!(rel.lines, ("A NEW".into(), "IRIS IS".into(), "OUT".into()));
+        assert_eq!(rel.figure, "0.11.0");
+        assert_eq!(rel.fig_tone, FigTone::Pink);
+        assert!(!rel.warning);
+
+        let fail = PosterSpec::of(Check::Failed, Check::Idle, "0.10.0", Some(&Status::Failed("offline".into())), "18 Dec", false);
+        assert_eq!(fail.lines, ("COULDN'T".into(), "REACH".into(), "GITHUB".into()));
+        assert_eq!(fail.figure, "?");
+        assert_eq!(fail.fig_tone, FigTone::Red);
+        assert!(fail.warning);
+
+        // Wide desktop column fits side-by-side; 680 pt minimum window stacks cleanly without clipping.
+        let wide = poster_layout(&up, 612.0);
+        assert!(!wide.stacked);
+        assert_eq!(wide.stair_size, 44.0);
+        let narrow = poster_layout(&up, 340.0);
+        assert!(narrow.stacked);
+        assert!(narrow.stair_size >= 27.0);
     }
 }

@@ -437,6 +437,8 @@ impl Render for SettingsView {
             Page::Updates => {
                 if updating {
                     tick_ms = Some(crate::garden::frame_interval(light).as_millis() as u64);
+                } else if !driven && !self.reduce_motion && !light && crate::pages::updates::is_animating(&crate::updater::phase(cx)) {
+                    want_raf = true;
                 }
             }
             Page::About if crate::pages::journal::is_moving() => {

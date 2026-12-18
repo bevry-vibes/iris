@@ -12,6 +12,15 @@ date: <YYYY-MM-DD>
 - <a small thing, also in this version>
 -->
 
+# 0.10.1 · Latest at a glance
+date: 2026-12-18
+
+## Clearer update status in Settings › Updates
+Settings › Updates now shows your version and whether a newer Iris is out in big, scannable type right at the top, so you can tell where you stand at a glance.
+
+## The waking animation stays until your rewrite starts
+When Iris wakes from rest for a check on Windows or Mac, the coffee scene stays gently in view until the first words of your rewrite arrive instead of disappearing early.
+
 # 0.10.0 · Open the sketchbook
 date: 2026-12-17
 

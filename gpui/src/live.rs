@@ -758,6 +758,51 @@ impl WakingClock {
     }
 }
 
+/// Tracks whether this panel opened while the chosen model was cold (resting / loading) so the
+/// waking footer (`Phase::Preparing`) stays alive across lazy-mmap `Engine::Ready` events,
+/// prewarm-vs-capture races, and mid-wake Tab switches until the model actually emits its first
+/// revealed partial, finishes, or fails.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ColdWake {
+    latched: bool,
+}
+
+impl ColdWake {
+    pub(crate) fn new(cold_at_press: bool) -> Self {
+        Self { latched: cold_at_press }
+    }
+
+    /// True if a check without visible output yet should sit in `Phase::Preparing`.
+    /// Also latches `true` if the model was unloaded or switched away while the panel stayed open.
+    pub(crate) fn check_preparing(&mut self, engine_ready: bool) -> bool {
+        if self.latched || !engine_ready {
+            self.latched = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// True when the engine is genuinely warm (both `Engine::Ready` and no cold wake still pending).
+    pub(crate) fn is_warm(&self, engine_ready: bool) -> bool {
+        !self.latched && engine_ready
+    }
+
+    /// Clears the cold latch once the engine produces real output (first revealed partial,
+    /// background partial, finished answer, or failure).
+    pub(crate) fn clear(&mut self) {
+        self.latched = false;
+    }
+}
+
+/// True when `brain` is already `Engine::Ready` for the currently chosen model.
+pub fn engine_ready_for_chosen(brain: &Entity<crate::brain::Brain>, cx: &App) -> bool {
+    let s_model = crate::app::with_settings(|s| s.model.clone());
+    let b = brain.read(cx);
+    let model_id = resolved_model_id(s_model, Some(b));
+    matches!(&b.engine, crate::brain::Engine::Ready(m) if model_id.is_empty() || m == &model_id)
+}
+
 /// The live moment.
 pub struct OpeningView {
     pub start: Instant,
@@ -821,8 +866,8 @@ pub struct OpeningView {
     pub cached_screen: Option<(Bounds<Pixels>, (f64, f64), [f64; 4])>,
     pub(crate) _watch_updates: Subscription,
     pub(crate) _watch_install: Subscription,
-    /// Watches the brain so `Phase::Preparing` transitions cleanly when the model finishes waking up.
-    pub _watch_brain: Option<Subscription>,
+    /// Cold-wake latch sampled at keypress before `prewarm_for`; cleared on first output or finish.
+    pub(crate) cold_wake: ColdWake,
 }
 
 const MEMO_LIMIT: usize = 64;
@@ -1050,7 +1095,8 @@ impl OpeningView {
         v.modes = modes;
         // With the brain running, the panel opens on the real answer for its draft; without
         // it, on the stand-in's, the flower opening as the design frames have it.
-        if crate::brain::get(cx).is_some() {
+        if let Some(brain) = crate::brain::get(cx) {
+            v.cold_wake = ColdWake::new(!engine_ready_for_chosen(&brain, cx));
             v.ask(0, false, cx);
         } else {
             v.bloomed = Some(opening::FULL.bloom);
@@ -1119,34 +1165,25 @@ impl OpeningView {
                 let st = crate::update_install::state(cx);
                 cx.observe(&st, |_, _, cx| cx.notify())
             },
-            _watch_brain: crate::brain::get(cx).map(|b| {
-                cx.observe(&b, |v, brain, cx| {
-                    if matches!(v.panel.phase, Phase::Preparing) {
-                        let b = brain.read(cx);
-                        let s_model = crate::app::with_settings(|s| s.model.clone());
-                        let model_id = b.chosen.as_deref().or(s_model.as_deref()).unwrap_or("");
-                        let ready = matches!(&b.engine, crate::brain::Engine::Ready(m) if model_id.is_empty() || m == model_id);
-                        if ready {
-                            v.panel.phase = Phase::Generating(String::new());
-                            cx.notify();
-                        }
-                    }
-                })
-            }),
+            cold_wake: ColdWake::default(),
         }
     }
 
     /// The panel for a text box that was read: its words, its app, the tone it starts on.
+    #[allow(dead_code)]
     pub fn for_captured(captured: crate::textbridge::Captured, starting: usize, cx: &mut Context<Self>) -> OpeningView {
-        Self::for_captured_with_early(captured, starting, None, cx)
+        let cold = crate::brain::get(cx).is_some_and(|b| !engine_ready_for_chosen(&b, cx));
+        Self::for_captured_with_early(captured, starting, None, cold, cx)
     }
 
     /// Same as `for_captured`, attaching an in-flight `EarlyCheck` dispatched before OS window
-    /// creation so LLM prefill overlaps GPUI window/swapchain startup.
+    /// creation so LLM prefill overlaps GPUI window/swapchain startup. `cold_wake` is sampled at
+    /// keypress before `prewarm_for`.
     pub fn for_captured_with_early(
         captured: crate::textbridge::Captured,
         starting: usize,
         early: Option<crate::brain::EarlyCheck>,
+        cold_wake: bool,
         cx: &mut Context<Self>,
     ) -> OpeningView {
         let mut v = OpeningView::new_blank(cx);
@@ -1161,6 +1198,7 @@ impl OpeningView {
         v.panel.selected = starting;
         v.captured = Some(captured);
         v.full = next_arrival();
+        v.cold_wake = ColdWake::new(cold_wake);
         v.ask_with_early(starting, false, early, cx);
         v
     }
@@ -1246,10 +1284,7 @@ impl OpeningView {
     }
 
     fn engine_ready_for_chosen(&self, brain: &Entity<crate::brain::Brain>, cx: &App) -> bool {
-        let s_model = crate::app::with_settings(|s| s.model.clone());
-        let b = brain.read(cx);
-        let model_id = resolved_model_id(s_model, Some(b));
-        matches!(&b.engine, crate::brain::Engine::Ready(m) if model_id.is_empty() || m == &model_id)
+        engine_ready_for_chosen(brain, cx)
     }
 
     fn cancel_in_flight(&mut self) {
@@ -1271,11 +1306,16 @@ impl OpeningView {
         self.panel.streaming_patch = is_patch;
         if partial.is_empty() {
             self.reveal.reset(now, self.panel.original.len());
-            self.panel.phase = if ready_for_chosen { Phase::Generating(String::new()) } else { Phase::Preparing };
+            self.panel.phase = if self.cold_wake.check_preparing(ready_for_chosen) {
+                Phase::Preparing
+            } else {
+                Phase::Generating(String::new())
+            };
             if matches!(self.panel.phase, Phase::Preparing) {
                 self.read_immediately();
             }
         } else {
+            self.cold_wake.clear();
             self.reveal.attach_existing(partial.clone(), now);
             if self.bloomed.is_none() {
                 self.read_now();
@@ -1306,6 +1346,9 @@ impl OpeningView {
                 let bloomed = v.bloomed.is_some();
                 match v.reveal.flush_hold(t_now, bloomed) {
                     RevealAction::Update(text) => {
+                        if !text.is_empty() {
+                            v.cold_wake.clear();
+                        }
                         if v.bloomed.is_none() {
                             v.read_now();
                         }
@@ -1349,6 +1392,7 @@ impl OpeningView {
                     other => {
                         match other {
                             crate::brain::Event::Finished(a, _) => {
+                                v.cold_wake.clear();
                                 let finished = v.in_flight.take();
                                 let prev_retry_text = finished.as_ref().and_then(|f| f.prev_retry_text.clone());
                                 // Recompute `memo_key` at completion using the resolved active model id so
@@ -1383,6 +1427,7 @@ impl OpeningView {
                                 }
                             }
                             crate::brain::Event::Failed(p) => {
+                                v.cold_wake.clear();
                                 let _ = v.in_flight.take();
                                 if is_visible {
                                     v.reveal.clear_pending();
@@ -1405,6 +1450,9 @@ impl OpeningView {
                         f.is_patch = is_patch;
                     }
                     if !is_visible {
+                        if !p.is_empty() {
+                            v.cold_wake.clear();
+                        }
                         return;
                     }
                     notify = true;
@@ -1417,10 +1465,13 @@ impl OpeningView {
                         }
                         RevealAction::Update(text) => {
                             let was_readable = v.readable.is_some();
-                            if !text.is_empty() && v.bloomed.is_none() {
-                                // First revealed clause (or immediate on macOS/mock): open the
-                                // panel after `bud_moment` instead of waiting to UNFOLD_ANYWAY.
-                                v.read_now();
+                            if !text.is_empty() {
+                                v.cold_wake.clear();
+                                if v.bloomed.is_none() {
+                                    // First revealed clause (or immediate on macOS/mock): open the
+                                    // panel after `bud_moment` instead of waiting to UNFOLD_ANYWAY.
+                                    v.read_now();
+                                }
                             }
                             v.panel.streaming_patch = is_patch;
                             v.panel.phase = Phase::Generating(text);
@@ -1598,7 +1649,11 @@ impl OpeningView {
         self.last_partial_notify = None;
         self.partial_flush_scheduled = false;
         self.panel.streaming_patch = false;
-        self.panel.phase = if ready_for_chosen { Phase::Generating(String::new()) } else { Phase::Preparing };
+        self.panel.phase = if self.cold_wake.check_preparing(ready_for_chosen) {
+            Phase::Preparing
+        } else {
+            Phase::Generating(String::new())
+        };
         if matches!(self.panel.phase, Phase::Preparing) {
             // The model is waking up: unroll at once (even on first-of-day full arrival) so the
             // panel can explain the wait right away.
@@ -1691,7 +1746,11 @@ impl OpeningView {
                     self.panel.retry_note = None;
                     self.panel.streaming_patch = false;
                     let ready = self.engine_ready_for_chosen(&brain, cx);
-                    self.panel.phase = if ready { Phase::Generating(String::new()) } else { Phase::Preparing };
+                    self.panel.phase = if self.cold_wake.check_preparing(ready) {
+                        Phase::Preparing
+                    } else {
+                        Phase::Generating(String::new())
+                    };
                     let epoch = self.tab_debounce_gen;
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_millis(TAB_DEBOUNCE_MS)).await;
@@ -1913,7 +1972,7 @@ impl Render for OpeningView {
         // and ultra-short wakes never flash a half-painted note.
         let footer_visible = quiet || t >= unfold_t + 0.18;
         let engine_ready = crate::brain::get(cx)
-            .is_some_and(|b| self.engine_ready_for_chosen(&b, cx));
+            .is_some_and(|b| self.cold_wake.is_warm(self.engine_ready_for_chosen(&b, cx)));
         let note_is_waking = self.panel.footer().note == crate::model::Note::Waking;
         let (preparing_elapsed, waking_exit) = self.waking.step(
             Instant::now(),
@@ -2147,7 +2206,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        AnswerMemo, INITIAL_BLOOM_HOLD_SECS, INITIAL_FIRST_WORDS_SECS, MEMO_LIMIT, MEMO_LIMIT_LIGHT, NEARLY_DONE_BYTES,
+        AnswerMemo, ColdWake, INITIAL_BLOOM_HOLD_SECS, INITIAL_FIRST_WORDS_SECS, MEMO_LIMIT, MEMO_LIMIT_LIGHT, NEARLY_DONE_BYTES,
         RevealAction, RevealGate, TAB_FIRST_WORDS_SECS, TAB_SWITCH_HOLD_SECS, ToneSwitchDecision, WakingClock, memo_key, memo_limit,
         next_prefetch_target, plan_tone_switch,
     };
@@ -2652,5 +2711,46 @@ mod tests {
         // Closing once Done returns `(None, None)`.
         let (pt_done, ex_done) = c.step(t0 + Duration::from_millis(100), &done, false, true, true, true, 1.0);
         assert!(pt_done.is_none() && ex_done.is_none());
+    }
+
+    #[test]
+    fn cold_wake_latch_survives_early_ready_and_clears_on_output() {
+        let t0 = Instant::now();
+        let done = Phase::Done(Answer::tone("a", "b", false));
+
+        // 1. Cold at press (`cold_at_press = true`), lazy mmap fires `Engine::Ready` BEFORE the
+        //    panel even builds: `check_preparing(true)` stays in `Preparing`, survives Tab switches
+        //    and cached-tone detours (keeping `WakingClock` continuous), then clears on first token.
+        let mut wake = ColdWake::new(true);
+        assert!(wake.check_preparing(true), "lazy-mmap Ready before view build must still enter Preparing");
+        assert!(!wake.is_warm(true), "WakingClock must stay warm=false while cold latch is held");
+
+        let mut clock = WakingClock::default();
+        let (pt0, _) = clock.step(t0, &Phase::Preparing, true, true, wake.is_warm(true), false, 1.0);
+        assert_eq!(pt0, Some(0.0));
+        // Detour to cached tone while Engine::Ready is already true but no token arrived yet:
+        let _ = clock.step(t0 + Duration::from_millis(1200), &done, false, true, wake.is_warm(true), false, 1.0);
+        assert!(wake.check_preparing(true), "Tab back while still cold stays in Preparing");
+        let (pt_back, _) = clock.step(t0 + Duration::from_millis(2000), &Phase::Preparing, true, true, wake.is_warm(true), false, 1.0);
+        assert!((pt_back.unwrap() - 2.0).abs() < 0.01, "cached-tone detour must not reset waking clock");
+
+        // First streamed token arrives -> latch clears -> calm 150 ms exit dissolve arms!
+        wake.clear();
+        assert!(wake.is_warm(true));
+        assert!(!wake.check_preparing(true), "subsequent Tab switches use Generating, not Preparing");
+        let (pt_gen, ex_gen) = clock.step(t0 + Duration::from_millis(2050), &Phase::Generating("the".into()), false, true, wake.is_warm(true), false, 1.0);
+        assert!(pt_gen.is_none());
+        assert!(ex_gen.is_some_and(|(frozen, e)| (frozen - 2.0).abs() < 0.01 && e < 0.01));
+
+        // 2. Warm at press (`cold_at_press = false`, `engine_ready = true`): skips Preparing entirely.
+        let mut warm = ColdWake::new(false);
+        assert!(!warm.check_preparing(true));
+        assert!(warm.is_warm(true));
+
+        // 3. Model unloaded while panel stays open: `!engine_ready` re-latches Preparing.
+        assert!(warm.check_preparing(false));
+        assert!(warm.check_preparing(true), "re-latched cold wake holds across lazy-mmap Ready");
+        warm.clear();
+        assert!(!warm.check_preparing(true));
     }
 }

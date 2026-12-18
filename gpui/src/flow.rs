@@ -86,8 +86,11 @@ fn resolve_target_fast(target: Option<i32>) -> (Option<i32>, Option<String>) {
 
 fn open_panel_unchecked(target: Option<i32>, cx: &mut App) {
     let (pid, bundle) = resolve_target_fast(target);
+    // Sample cold state BEFORE `prewarm_for` starts loading so a fast lazy mmap completing during
+    // background capture or window creation never skips `Phase::Preparing`.
+    let cold = brain::get(cx).is_some_and(|b| !live::engine_ready_for_chosen(&b, cx));
     prewarm_for(bundle.as_deref(), false, cx);
-    capture_resolved(target, pid, bundle, cx, |captured, cx| show(captured, cx));
+    capture_resolved(target, pid, bundle, cx, move |captured, cx| show(captured, cold, cx));
 }
 
 /// The Quick Fix shortcut: Fix, pasted in place when that's certainly what you meant
@@ -444,7 +447,7 @@ fn explain(e: CaptureError, cx: &mut App) {
 
 /// The panel for `captured`, on the tone it starts on. Dispatches `brain::check_early` BEFORE
 /// screen geometry and OS window / swapchain creation so LLM prefill overlaps panel startup.
-fn show(captured: Captured, cx: &mut App) {
+fn show(captured: Captured, cold: bool, cx: &mut App) {
     // One is on its way already: no early check for a panel that won't open.
     if live::panel_on_its_way() {
         news("panel: one is already on its way");
@@ -464,7 +467,7 @@ fn show(captured: Captured, cx: &mut App) {
     show_with(
         captured,
         frame,
-        move |captured, cx| OpeningView::for_captured_with_early(captured, starting, early, cx),
+        move |captured, cx| OpeningView::for_captured_with_early(captured, starting, early, cold, cx),
         cx,
     );
 }
