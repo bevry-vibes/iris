@@ -65,6 +65,44 @@ fn find_window(conn: &RustConnection, root: u32, pid: u32, title: &str) -> Optio
 	None
 }
 
+/// Returns the X11 window class of the currently focused application, lowercased.
+pub fn active_app_id() -> Option<String> {
+	let (conn, screen_num) = connect()?;
+	let root = conn.setup().roots[screen_num].root;
+	let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").ok()?.reply().ok()?.atom;
+	let prop = conn
+		.get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
+		.ok()?
+		.reply()
+		.ok()?;
+	let window = prop.value32()?.next()?;
+	if window == 0 {
+		return None;
+	}
+	if let Ok(cookie) = conn.intern_atom(false, b"_NET_WM_PID")
+		&& let Ok(atom) = cookie.reply()
+		&& let Ok(prop) = conn
+			.get_property(false, window, atom.atom, AtomEnum::CARDINAL, 0, 1)
+			.ok()?
+			.reply()
+		&& prop.value32().and_then(|mut values| values.next()) == Some(std::process::id())
+	{
+		return None;
+	}
+	let class_prop = conn
+		.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+		.ok()?
+		.reply()
+		.ok()?;
+	let parts: Vec<String> = String::from_utf8_lossy(&class_prop.value)
+		.split('\0')
+		.map(|part| part.trim().to_string())
+		.filter(|part| !part.is_empty())
+		.collect();
+	let id = parts.last().or_else(|| parts.first())?;
+	Some(id.to_lowercase())
+}
+
 /// Returns the current root position and size of the app's main window.
 pub fn current_geometry(pid: u32, title: &str) -> Option<WindowGeometry> {
 	let (conn, screen_num) = connect()?;

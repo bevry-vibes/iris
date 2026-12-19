@@ -8,15 +8,24 @@ See [docs/linux-gtk.md](../docs/linux-gtk.md) for install, build, settings, and 
 ## Layout
 
 - `src/main.rs`: CLI flags and GTK application start.
-- `src/app.rs`: GTK window, settings dialog, mode bar, diff view, and background check thread.
-- `src/checker.rs`: protect, prompt, Ollama chat, restore, guard, and diff pipeline.
-- `src/ollama.rs`: Ollama HTTP client with streaming `/api/chat`.
+- `src/app.rs`: GTK window, header menu, mode bar, diff view, word-insight dialogs, idle timer, and background threads.
+- `src/settings_ui.rs`: General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, and About pages.
+- `src/setup_ui.rs`: three-step first-run setup wizard.
+- `src/checker.rs`: protect, prompt, Ollama chat, restore, guard, diff, explanation, and word-guide pipeline.
+- `src/ollama.rs`: Ollama HTTP client for tags, version, chat, generate, pull, and running models.
 - `src/protector.rs`: protected-span masker and restorer.
-- `src/prompts.rs`: Fix and tone prompts, built-in modes, and custom tones.
+- `src/prompts.rs`: Fix, tone, translate, explain, and word-guide prompts.
 - `src/fix_guard.rs`: answer cleanup, off-task guard, and Fix verdict.
-- `src/diff.rs`: word diff and changed-word count.
-- `src/settings.rs`: `settings.json` load and save.
-- `src/window_state.rs`: saves and restores the main-window X11 rectangle.
+- `src/language.rs`: non-English draft detection.
+- `src/learn.rs`: detects words put back after applying a result.
+- `src/diff.rs`: word diff, changed-word count, and changed-word pairs.
+- `src/tones.rs`: tone order, hidden tones, defaults, and per-app starting tones.
+- `src/shortcuts.rs`: shortcut parsing and GNOME custom shortcut registration.
+- `src/clipboard.rs`: clipboard tools and notifications for Quick Fix.
+- `src/tray.rs`: StatusNotifierItem tray menu.
+- `src/updates.rs`: release check against the fork's GitHub releases.
+- `src/settings.rs`: `settings.json`, autostart entry, and settings defaults.
+- `src/window_state.rs`: X11 window rectangle restore and active-app detection.
 - `src/style.css`: risograph paper and pink styling.
 - `assets/com.bevry.iris-gtk.desktop`: desktop entry.
 
@@ -33,3 +42,7 @@ Test hooks:
 - `IRIS_GTK_PREFILL` fills the editor at launch.
 - `IRIS_GTK_AUTOCHECK=1` starts a check at launch.
 - `IRIS_GTK_HOME` changes the settings directory.
+- `IRIS_GTK_SKIP_SETUP=1` skips the setup wizard.
+- `IRIS_GTK_OPEN_SETTINGS=1` opens Settings at launch.
+- `IRIS_GTK_OPEN_SETUP=1` opens Setup at launch.
+- `IRIS_GTK_NO_TRAY=1` disables the tray.

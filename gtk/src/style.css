@@ -148,3 +148,27 @@ button {
 	border-radius: 10px;
 	padding: 8px 12px;
 }
+
+.settings-nav {
+	background-color: #fffaf0;
+	border-right: 1px solid #e4d7c5;
+	padding: 8px;
+}
+
+.settings-nav row {
+	border-radius: 8px;
+	padding: 6px 8px;
+}
+
+.settings-nav row:selected {
+	background-color: #f3a8c0;
+	color: #221d19;
+}
+
+.settings-nav row:selected label {
+	color: #221d19;
+}
+
+.settings-page {
+	background-color: #f6efe1;
+}

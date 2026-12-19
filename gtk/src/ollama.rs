@@ -173,6 +173,97 @@ impl OllamaClient {
 			.to_string())
 	}
 
+	/// Asks Ollama to unload the model from memory.
+	pub fn unload_model(&self) -> Result<(), OllamaError> {
+		if self.model.trim().is_empty() {
+			return Err(OllamaError::NotConfigured);
+		}
+		let url = format!("{}/api/generate", self.base_url);
+		let body = json!({"model": self.model, "keep_alive": 0});
+		let response = agent()
+			.post(&url)
+			.set("Content-Type", "application/json")
+			.send_string(&body.to_string())
+			.map_err(map_ureq_error)?;
+		let value: Value = response.into_json().map_err(|e| OllamaError::Parse(e.to_string()))?;
+		if let Some(error) = value.get("error").and_then(|v| v.as_str()) {
+			return Err(OllamaError::Api(error.to_string()));
+		}
+		Ok(())
+	}
+
+	/// Lists models currently loaded in Ollama memory.
+	pub fn running_models(&self) -> Result<Vec<String>, OllamaError> {
+		let url = format!("{}/api/ps", self.base_url);
+		let response = agent().get(&url).call().map_err(map_ureq_error)?;
+		let value: Value = response.into_json().map_err(|e| OllamaError::Parse(e.to_string()))?;
+		let mut out = Vec::new();
+		if let Some(models) = value.get("models").and_then(|v| v.as_array()) {
+			for model in models {
+				if let Some(name) = model
+					.get("name")
+					.or_else(|| model.get("model"))
+					.and_then(|v| v.as_str())
+				{
+					out.push(name.to_string());
+				}
+			}
+		}
+		Ok(out)
+	}
+
+	/// Pulls a model through Ollama's streaming `/api/pull` endpoint.
+	pub fn pull_model<F: FnMut(&str)>(
+		&self,
+		model: &str,
+		cancel: Option<&AtomicBool>,
+		mut on_progress: F,
+	) -> Result<(), OllamaError> {
+		let model = model.trim();
+		if model.is_empty() {
+			return Err(OllamaError::NotConfigured);
+		}
+		let url = format!("{}/api/pull", self.base_url);
+		let body = json!({"model": model, "stream": true});
+		let response = agent()
+			.post(&url)
+			.set("Content-Type", "application/json")
+			.send_string(&body.to_string())
+			.map_err(map_ureq_error)?;
+		let reader = BufReader::new(response.into_reader());
+		for line in reader.lines() {
+			if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+				return Err(OllamaError::Cancelled);
+			}
+			let line = line.map_err(|e| OllamaError::Unreachable(e.to_string()))?;
+			let line = line.trim();
+			if line.is_empty() {
+				continue;
+			}
+			let value: Value = serde_json::from_str(line).map_err(|e| OllamaError::Parse(format!("{e}: {line}")))?;
+			if let Some(error) = value.get("error").and_then(|v| v.as_str()) {
+				return Err(OllamaError::Api(error.to_string()));
+			}
+			let mut status = value
+				.get("status")
+				.and_then(|v| v.as_str())
+				.unwrap_or("pulling")
+				.to_string();
+			if let (Some(total), Some(completed)) = (
+				value.get("total").and_then(|v| v.as_u64()),
+				value.get("completed").and_then(|v| v.as_u64()),
+			) && total > 0
+			{
+				status.push_str(&format!(" {:.0}%", (completed as f64 / total as f64) * 100.0));
+			}
+			on_progress(&status);
+			if value.get("status").and_then(|v| v.as_str()) == Some("success") {
+				break;
+			}
+		}
+		Ok(())
+	}
+
 	/// Streams a chat completion. `on_delta` receives content deltas; thinking deltas are kept
 	/// in the result but not passed to `on_delta`.
 	pub fn chat_stream<F: FnMut(&str)>(
@@ -412,5 +503,50 @@ mod tests {
 			)
 			.unwrap_err();
 		assert_eq!(error, OllamaError::NotConfigured);
+	}
+
+	#[test]
+	fn unloads_a_model() {
+		let (url, rx) = fake_server(r#"{"model":"test-model","done":true}"#.into(), "200 OK");
+		let client = OllamaClient::new(&url, "test-model");
+		client.unload_model().unwrap();
+		let request = rx.recv().unwrap();
+		assert!(request.starts_with("POST /api/generate "));
+		let body = request.split("\r\n\r\n").nth(1).unwrap();
+		let json: Value = serde_json::from_str(body).unwrap();
+		assert_eq!(json["model"], "test-model");
+		assert_eq!(json["keep_alive"], 0);
+	}
+
+	#[test]
+	fn lists_running_models() {
+		let (url, rx) = fake_server(
+			r#"{"models":[{"name":"granite3.3:2b"},{"name":"qwen3:1.7b"}]}"#.into(),
+			"200 OK",
+		);
+		let client = OllamaClient::new(&url, "");
+		assert_eq!(client.running_models().unwrap(), vec!["granite3.3:2b", "qwen3:1.7b"]);
+		assert!(rx.recv().unwrap().starts_with("GET /api/ps "));
+	}
+
+	#[test]
+	fn pulls_a_model_with_progress() {
+		let body = [
+			r#"{"status":"pulling manifest"}"#,
+			r#"{"status":"downloading","total":100,"completed":50}"#,
+			r#"{"status":"success"}"#,
+		]
+		.join("\n")
+			+ "\n";
+		let (url, rx) = fake_server(body, "200 OK");
+		let client = OllamaClient::new(&url, "");
+		let mut statuses = Vec::new();
+		client
+			.pull_model("granite3.3:2b", None, |status| statuses.push(status.to_string()))
+			.unwrap();
+		assert_eq!(statuses, vec!["pulling manifest", "downloading 50%", "success"]);
+		let request = rx.recv().unwrap();
+		assert!(request.starts_with("POST /api/pull "));
+		assert!(request.contains("granite3.3:2b"));
 	}
 }

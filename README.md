@@ -123,7 +123,7 @@ The signing step gives your builds a stable identity, so the Accessibility permi
 
 ## Linux (Fedora, GTK, Ollama)
 
-This fork adds a native GTK4 app for Fedora Linux in `gtk/` (`iris-gtk`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris.
+This fork adds a native GTK4 app for Fedora Linux in `gtk/` (`iris-gtk`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris. It includes the first-run setup wizard, Settings pages, header menu, tray menu, GNOME shortcuts, clipboard Quick Fix, automatic translation, word learning, change explanations, and word guides for definitions, usage, and etymology.
 
 <img src="docs/images/linux-gtk.png" width="700" alt="Iris GTK window on Fedora: a draft with grammar errors, the fixed result with removed words struck through and added words in pink, and the status 'Fixed 7 words - 3.6s - granite3.3:2b'.">
 
@@ -139,13 +139,15 @@ scripts/install-linux-gtk.sh
 iris-gtk
 ```
 
-Use the window to paste text, pick **Fix** or a tone, and press **Fix and rewrite** (`Ctrl+Enter`). Open **Settings** to choose the Ollama model, server URL, protected words, style rules, and custom tones. Settings live in `~/.config/bevry-iris-gtk/settings.json`.
+Use the window to paste text, pick **Fix** or a tone, and press **Fix and rewrite** (`Ctrl+Enter`). Open **Settings** for General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, and About. Use the **Menu** button for Check text, Quick Fix, Free model memory, Setup, Settings, updates, About, and Quit. Settings live in `~/.config/bevry-iris-gtk/settings.json`.
 
-Use **Explain** for the reason behind each change, and **Word guide** for definitions, usage guides, and etymology.
+Use **Explain** for the reason behind each change, and **Word guide** for definitions, usage guides, and etymology. Set up system-wide shortcuts from **Settings › Shortcuts**, or run `iris-gtk --quick-fix` to fix the clipboard.
 
 The binary also runs without a display:
 
 ```bash
+iris-gtk --open
+iris-gtk --quick-fix
 iris-gtk --smoke-test
 iris-gtk --list-models
 iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
@@ -154,8 +156,8 @@ iris-gtk --lookup serendipity
 iris-gtk --check "hey, can u look at the deploy" --mode professional --json
 ```
 
-Read [docs/linux-gtk.md](docs/linux-gtk.md) for Fedora packages, Ollama setup, CLI options, settings, and limits.
-The GTK app talks to Ollama at `http://127.0.0.1:11434` by default and sends text only to that server.
+Read [docs/linux-gtk.md](docs/linux-gtk.md) for Fedora packages, Ollama setup, settings pages, shortcuts, CLI options, and limits.
+The GTK app talks to Ollama at `http://127.0.0.1:11434` by default and sends text only to that server, except an explicit update check.
 
 ## Privacy
 

@@ -1,6 +1,7 @@
 //! Settings stored in `$XDG_CONFIG_HOME/bevry-iris-gtk/settings.json`.
 //! `IRIS_GTK_HOME` overrides the directory, for tests.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -12,12 +13,47 @@ pub struct CustomTone {
 	pub instruction: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRef {
+	pub id: String,
+	pub name: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowGeometry {
 	pub x: i32,
 	pub y: i32,
 	pub width: i32,
 	pub height: i32,
+}
+
+fn default_tone_order() -> Vec<String> {
+	crate::prompts::built_in_tones()
+		.into_iter()
+		.map(|mode| mode.id)
+		.collect()
+}
+
+fn default_excluded_apps() -> Vec<AppRef> {
+	vec![
+		AppRef {
+			id: "1password".into(),
+			name: "1Password".into(),
+		},
+		AppRef {
+			id: "bitwarden".into(),
+			name: "Bitwarden".into(),
+		},
+		AppRef {
+			id: "keepassxc".into(),
+			name: "KeePassXC".into(),
+		},
+		AppRef {
+			id: "seahorse".into(),
+			name: "Passwords and Keys".into(),
+		},
+	]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +68,23 @@ pub struct Settings {
 	pub think: Option<bool>,
 	/// Last main-window position and size on the X11 root, restored on the next launch.
 	pub window_geometry: Option<WindowGeometry>,
+	/// Tone IDs in display order.
+	pub tone_order: Vec<String>,
+	/// Tone IDs hidden from the mode bar.
+	pub hidden_tones: Vec<String>,
+	/// Tone the panel starts on.
+	pub default_mode: String,
+	/// Per-application starting tones. Keys are application IDs or names.
+	pub app_modes: BTreeMap<String, String>,
+	/// Applications where Iris does not read or replace text.
+	pub excluded_apps: Vec<AppRef>,
+	pub open_shortcut: String,
+	pub quick_fix_shortcut: String,
+	pub onboarded: bool,
+	pub idle_minutes: u32,
+	pub load_at_launch: bool,
+	pub show_changes: bool,
+	pub auto_check_updates: bool,
 }
 
 pub fn default_url() -> String {
@@ -62,6 +115,18 @@ impl Default for Settings {
 			custom_tones: Vec::new(),
 			think: None,
 			window_geometry: None,
+			tone_order: default_tone_order(),
+			hidden_tones: Vec::new(),
+			default_mode: "fix".into(),
+			app_modes: BTreeMap::new(),
+			excluded_apps: default_excluded_apps(),
+			open_shortcut: "Ctrl+Alt+G".into(),
+			quick_fix_shortcut: "Ctrl+Alt+Shift+G".into(),
+			onboarded: false,
+			idle_minutes: 30,
+			load_at_launch: false,
+			show_changes: true,
+			auto_check_updates: false,
 		}
 	}
 }
@@ -105,6 +170,24 @@ impl Settings {
 			.filter(|s| !s.is_empty())
 			.collect();
 		settings.custom_tones.retain(|t| !t.label.trim().is_empty());
+		settings.ollama_url = normalize_url(&settings.ollama_url);
+		// Keep tone order in sync with custom tones loaded from older files.
+		let custom_ids: Vec<String> = settings.custom_tones.iter().map(|t| t.id.clone()).collect();
+		settings.tone_order.retain(|id| id != "fix" && !id.is_empty());
+		for id in custom_ids {
+			if !settings.tone_order.contains(&id) {
+				settings.tone_order.push(id);
+			}
+		}
+		if settings.quick_fix_shortcut.trim().is_empty() {
+			settings.quick_fix_shortcut = Settings::default().quick_fix_shortcut;
+		}
+		if settings.open_shortcut.trim().is_empty() {
+			settings.open_shortcut = Settings::default().open_shortcut;
+		}
+		if settings.default_mode.trim().is_empty() {
+			settings.default_mode = "fix".into();
+		}
 		settings
 	}
 
@@ -127,14 +210,7 @@ impl Settings {
 
 	/// Adds a custom tone with a fresh ID. Returns false when the label is blank or already used.
 	pub fn add_custom_tone(&mut self, label: &str, instruction: &str) -> bool {
-		let label: String = label
-			.split_whitespace()
-			.collect::<Vec<_>>()
-			.join(" ")
-			.chars()
-			.take(20)
-			.collect();
-		let label = label.trim().to_string();
+		let label = crate::tones::clean_label(label);
 		if label.is_empty() {
 			return false;
 		}
@@ -159,12 +235,65 @@ impl Settings {
 			((nanos ^ (nanos >> 32)) as u32)
 		);
 		self.custom_tones.push(CustomTone {
-			id,
+			id: id.clone(),
 			label,
 			instruction: instruction.trim().to_string(),
 		});
+		if !self.tone_order.contains(&id) {
+			self.tone_order.push(id);
+		}
 		true
 	}
+
+	/// Removes a custom tone and clears references to it.
+	pub fn remove_custom_tone(&mut self, id: &str) {
+		self.custom_tones.retain(|tone| tone.id != id);
+		self.tone_order.retain(|tone| tone != id);
+		self.hidden_tones.retain(|tone| tone != id);
+		if self.default_mode == id {
+			self.default_mode = "fix".into();
+		}
+		self.app_modes.retain(|_, tone| tone != id);
+	}
+
+	/// True when the app ID or window class matches a turned-off app.
+	pub fn is_excluded_app(&self, app_id: &str) -> bool {
+		let lower = app_id.to_lowercase();
+		self.excluded_apps.iter().any(|app| {
+			let id = app.id.to_lowercase();
+			!id.is_empty() && (lower == id || lower.contains(&id) || app.name.eq_ignore_ascii_case(app_id))
+		})
+	}
+
+	/// Sets the menu bar or desktop shortcut state for autostart.
+	pub fn set_autostart(&mut self, enabled: bool) -> Result<(), String> {
+		let path = autostart_path();
+		if enabled {
+			if let Some(parent) = path.parent() {
+				std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+			}
+			let binary = std::env::current_exe().map_err(|e| e.to_string())?;
+			let content = format!(
+				"[Desktop Entry]\nType=Application\nName=Iris\nComment=Fix grammar and change tone with local Ollama\nExec=\"{}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+				binary.display()
+			);
+			std::fs::write(&path, content).map_err(|e| e.to_string())?;
+		} else if path.exists() {
+			std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+		}
+		self.load_at_launch = enabled;
+		Ok(())
+	}
+}
+
+pub fn autostart_path() -> PathBuf {
+	if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+		&& !xdg.trim().is_empty()
+	{
+		return PathBuf::from(xdg).join("autostart/bevry-iris-gtk.desktop");
+	}
+	let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+	PathBuf::from(home).join(".config/autostart/bevry-iris-gtk.desktop")
 }
 
 #[cfg(test)]
@@ -176,6 +305,20 @@ mod tests {
 		assert_eq!(normalize_url(""), "http://127.0.0.1:11434");
 		assert_eq!(normalize_url("127.0.0.1:11434/"), "http://127.0.0.1:11434");
 		assert_eq!(normalize_url("http://localhost:11434///"), "http://localhost:11434");
+	}
+
+	#[test]
+	fn remembers_window_geometry_and_new_defaults() {
+		let old = r#"{"ollamaUrl":"http://127.0.0.1:11434","model":"","glossary":[],"styleRules":[],"customTones":[],"think":null,"windowGeometry":{"x":1,"y":2,"width":3,"height":4}}"#;
+		let settings: Settings = serde_json::from_str(old).unwrap();
+		assert_eq!(settings.window_geometry.unwrap().x, 1);
+		assert_eq!(settings.open_shortcut, "Ctrl+Alt+G");
+		assert_eq!(settings.quick_fix_shortcut, "Ctrl+Alt+Shift+G");
+		assert_eq!(settings.default_mode, "fix");
+		assert!(settings.show_changes);
+		assert_eq!(settings.idle_minutes, 30);
+		assert!(!settings.onboarded);
+		assert!(!settings.excluded_apps.is_empty());
 	}
 
 	#[test]

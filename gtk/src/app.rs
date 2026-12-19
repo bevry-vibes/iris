@@ -5,39 +5,74 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{
-	Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, DropDown, Entry, HeaderBar, Label,
-	Orientation, ScrolledWindow, Spinner, TextView, ToggleButton, Window, WrapMode, gio, glib,
+	Align, Application, ApplicationWindow, Box as GtkBox, Button, Entry, HeaderBar, Label, MenuButton, Orientation,
+	Popover, ScrolledWindow, Spinner, TextView, ToggleButton, Window, WrapMode, gio, glib,
 };
 
 use crate::checker::{self, CheckResult};
+use crate::clipboard;
 use crate::diff::Seg;
 use crate::fix_guard::VerdictKind;
 use crate::learn::{self, AppliedEdit};
 use crate::ollama::{OllamaClient, OllamaModel};
-use crate::prompts::{self, Mode};
+use crate::prompts::Mode;
 use crate::settings::{self, Settings};
+use crate::tones;
+use crate::tray::{self, TrayAction};
+use crate::updates::{self, UpdateStatus};
 
 const CSS: &str = include_str!("style.css");
 
-struct State {
-	settings: Settings,
-	models: Vec<OllamaModel>,
-	mode: Mode,
-	result: Option<CheckResult>,
-	last_applied: Option<AppliedEdit>,
-	keep_offered: Option<String>,
-	generation: u64,
-	cancel: Option<Arc<AtomicBool>>,
-	busy: bool,
-	retry: bool,
+thread_local! {
+	/// The main application window. A second activation (for example `iris-gtk --open`) presents it.
+	static MAIN_WINDOW: RefCell<Option<ApplicationWindow>> = const { RefCell::new(None) };
+	static MAIN_REFS: RefCell<Option<MainRefs>> = const { RefCell::new(None) };
+	static TRAY: RefCell<Option<tray::Tray>> = const { RefCell::new(None) };
 }
 
-struct Shared {
-	state: RefCell<State>,
+#[derive(Clone)]
+struct MainRefs {
+	shared: Rc<Shared>,
+	modes_box: GtkBox,
+	model_label: Label,
+}
+
+fn apply_starting_mode_for_active_app() {
+	let active_app = crate::window_state::active_app_id();
+	MAIN_REFS.with(|slot| {
+		if let Some(refs) = slot.borrow().as_ref() {
+			let mode_id = {
+				let mut state = refs.shared.state.borrow_mut();
+				state.mode = tones::starting_mode(&state.settings, active_app.as_deref());
+				state.mode.id.clone()
+			};
+			populate_modes(&refs.modes_box, &refs.shared, &mode_id);
+			refresh_model_label(&refs.shared, &refs.model_label);
+		}
+	});
+}
+
+pub(crate) struct State {
+	pub(crate) settings: Settings,
+	pub(crate) models: Vec<OllamaModel>,
+	pub(crate) mode: Mode,
+	pub(crate) result: Option<CheckResult>,
+	pub(crate) last_applied: Option<AppliedEdit>,
+	pub(crate) keep_offered: Option<String>,
+	pub(crate) last_activity: Instant,
+	pub(crate) loaded_model: Option<String>,
+	pub(crate) generation: u64,
+	pub(crate) cancel: Option<Arc<AtomicBool>>,
+	pub(crate) busy: bool,
+	pub(crate) retry: bool,
+}
+
+pub(crate) struct Shared {
+	pub(crate) state: RefCell<State>,
 }
 
 enum UiEvent {
@@ -48,6 +83,10 @@ enum UiEvent {
 	Done {
 		generation: u64,
 		result: Result<CheckResult, String>,
+	},
+	Notice {
+		text: String,
+		error: bool,
 	},
 }
 
@@ -78,14 +117,7 @@ fn text_of(view: &TextView) -> String {
 	buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
 }
 
-fn lines(text: &str) -> Vec<String> {
-	text.lines()
-		.map(|line| line.trim().to_string())
-		.filter(|line| !line.is_empty())
-		.collect()
-}
-
-fn model_names(models: &[OllamaModel]) -> Vec<String> {
+pub(crate) fn model_names(models: &[OllamaModel]) -> Vec<String> {
 	models.iter().map(|m| m.name.clone()).collect()
 }
 
@@ -100,7 +132,7 @@ fn model_summary(shared: &Shared) -> String {
 	}
 }
 
-fn set_status(status: &Label, text: &str, error: bool) {
+pub(crate) fn set_status(status: &Label, text: &str, error: bool) {
 	status.remove_css_class("error");
 	status.remove_css_class("muted");
 	if error {
@@ -111,16 +143,18 @@ fn set_status(status: &Label, text: &str, error: bool) {
 	status.set_text(text);
 }
 
-fn populate_modes(modes_box: &GtkBox, shared: &Rc<Shared>, current_id: &str) {
+pub(crate) fn populate_modes(modes_box: &GtkBox, shared: &Rc<Shared>, current_id: &str) {
 	while let Some(child) = modes_box.first_child() {
 		modes_box.remove(&child);
 	}
-	let custom = shared.state.borrow().settings.custom_tones.clone();
-	let mut modes = vec![Mode::fix()];
-	modes.extend(prompts::modes(&custom));
+	let settings = shared.state.borrow().settings.clone();
+	let modes = tones::panel_modes(&settings);
+	let active_index = modes.iter().position(|mode| mode.id == current_id).unwrap_or(0);
+	if let Some(mode) = modes.get(active_index) {
+		shared.state.borrow_mut().mode = mode.clone();
+	}
 	let mut first: Option<ToggleButton> = None;
-	let mut active_set = false;
-	for mode in modes {
+	for (index, mode) in modes.into_iter().enumerate() {
 		let button = ToggleButton::with_label(&mode.label);
 		button.add_css_class("mode-button");
 		if let Some(first_button) = &first {
@@ -128,12 +162,8 @@ fn populate_modes(modes_box: &GtkBox, shared: &Rc<Shared>, current_id: &str) {
 		} else {
 			first = Some(button.clone());
 		}
-		if mode.id == current_id || (!active_set && mode.is_fix()) {
+		if index == active_index {
 			button.set_active(true);
-			active_set = true;
-			let shared = shared.clone();
-			let mode_clone = mode.clone();
-			shared.state.borrow_mut().mode = mode_clone;
 		}
 		let shared_toggle = shared.clone();
 		let mode_toggle = mode.clone();
@@ -196,6 +226,8 @@ fn start_check(
 		state.busy = true;
 		state.retry = retry;
 		state.result = None;
+		state.last_activity = Instant::now();
+		state.loaded_model = Some(model.clone());
 		state.generation
 	};
 	spinner.start();
@@ -309,6 +341,9 @@ fn handle_event(
 			}
 			result_label.set_markup(&escape_markup(&text));
 		}
+		UiEvent::Notice { text, error } => {
+			set_status(status_label, &text, error);
+		}
 		UiEvent::Done { generation, result } => {
 			if shared.state.borrow().generation != generation {
 				return;
@@ -317,6 +352,7 @@ fn handle_event(
 				let mut state = shared.state.borrow_mut();
 				state.busy = false;
 				state.cancel = None;
+				state.last_activity = Instant::now();
 			}
 			spinner.stop();
 			spinner.set_visible(false);
@@ -349,325 +385,8 @@ fn handle_event(
 	}
 }
 
-fn refresh_model_label(shared: &Rc<Shared>, model_label: &Label) {
+pub(crate) fn refresh_model_label(shared: &Rc<Shared>, model_label: &Label) {
 	model_label.set_text(&model_summary(shared));
-}
-
-fn rebuild_tones_list(working: &Rc<RefCell<Settings>>, tones_list: &GtkBox) {
-	while let Some(child) = tones_list.first_child() {
-		tones_list.remove(&child);
-	}
-	let tones = working.borrow().custom_tones.clone();
-	if tones.is_empty() {
-		let empty = Label::new(Some("No custom tones yet."));
-		empty.set_xalign(0.0);
-		empty.add_css_class("muted");
-		tones_list.append(&empty);
-		return;
-	}
-	for tone in tones {
-		let row = GtkBox::new(Orientation::Horizontal, 8);
-		let text = if tone.instruction.is_empty() {
-			tone.label.clone()
-		} else {
-			format!("{} - {}", tone.label, tone.instruction)
-		};
-		let label = Label::new(Some(&text));
-		label.set_xalign(0.0);
-		label.set_hexpand(true);
-		label.set_wrap(true);
-		let remove = Button::with_label("Remove");
-		let working = working.clone();
-		let list_handle = tones_list.clone();
-		let tone_id = tone.id.clone();
-		remove.connect_clicked(move |_| {
-			working.borrow_mut().custom_tones.retain(|t| t.id != tone_id);
-			rebuild_tones_list(&working, &list_handle);
-		});
-		row.append(&label);
-		row.append(&remove);
-		tones_list.append(&row);
-	}
-}
-
-fn open_settings(
-	parent: &ApplicationWindow,
-	shared: &Rc<Shared>,
-	modes_box: &GtkBox,
-	model_label: &Label,
-	main_status: &Label,
-) {
-	let window = Window::builder()
-		.title("Iris Settings")
-		.transient_for(parent)
-		.modal(true)
-		.default_width(660)
-		.default_height(720)
-		.build();
-	window.add_css_class("iris-settings");
-	let header = HeaderBar::new();
-	header.set_title_widget(Some(&Label::new(Some("Settings"))));
-	window.set_titlebar(Some(&header));
-
-	let outer = GtkBox::new(Orientation::Vertical, 0);
-	let content = GtkBox::new(Orientation::Vertical, 14);
-	content.set_margin_top(18);
-	content.set_margin_bottom(18);
-	content.set_margin_start(20);
-	content.set_margin_end(20);
-
-	let working = Rc::new(RefCell::new(shared.state.borrow().settings.clone()));
-	let initial_models = shared.state.borrow().models.clone();
-
-	let heading = |text: &str| {
-		let label = Label::new(Some(text));
-		label.add_css_class("section-title");
-		label.set_xalign(0.0);
-		label
-	};
-
-	// Ollama settings.
-	content.append(&heading("Ollama"));
-	let url_label = Label::new(Some("Server URL"));
-	url_label.set_xalign(0.0);
-	url_label.add_css_class("field-label");
-	content.append(&url_label);
-	let url_entry = Entry::new();
-	url_entry.set_text(&working.borrow().ollama_url);
-	url_entry.set_hexpand(true);
-	content.append(&url_entry);
-
-	let model_row = GtkBox::new(Orientation::Horizontal, 8);
-	let mut model_names_initial = model_names(&initial_models);
-	if model_names_initial.is_empty() {
-		model_names_initial.push("No models loaded".to_string());
-	}
-	let name_refs: Vec<&str> = model_names_initial.iter().map(|s| s.as_str()).collect();
-	let model_dropdown = DropDown::from_strings(&name_refs);
-	model_dropdown.set_hexpand(true);
-	model_dropdown.add_css_class("model-dropdown");
-	let selected_index = initial_models
-		.iter()
-		.position(|m| m.name == working.borrow().model)
-		.or_else(|| {
-			if working.borrow().model.is_empty() {
-				Some(0)
-			} else {
-				None
-			}
-		})
-		.unwrap_or(0) as u32;
-	if !initial_models.is_empty() {
-		model_dropdown.set_selected(selected_index.min((initial_models.len() - 1) as u32));
-	}
-	let refresh_button = Button::with_label("Refresh models");
-	model_row.append(&model_dropdown);
-	model_row.append(&refresh_button);
-	content.append(&model_row);
-	let connection_label = Label::new(None);
-	connection_label.set_xalign(0.0);
-	connection_label.set_wrap(true);
-	connection_label.add_css_class("muted");
-	if initial_models.is_empty() {
-		connection_label.set_text("No models found. Check the URL and start Ollama.");
-	} else {
-		connection_label.set_text(&format!("{} models found.", initial_models.len()));
-	}
-	content.append(&connection_label);
-
-	let think_check = CheckButton::with_label("Disable model thinking (faster replies)");
-	think_check.set_active(working.borrow().think == Some(false));
-	content.append(&think_check);
-
-	// Protected words.
-	content.append(&heading("Words to never change"));
-	let glossary_hint = Label::new(Some(
-		"One word or phrase per line. Iris keeps these exactly as written.",
-	));
-	glossary_hint.set_xalign(0.0);
-	glossary_hint.set_wrap(true);
-	glossary_hint.add_css_class("muted");
-	content.append(&glossary_hint);
-	let glossary_view = TextView::new();
-	glossary_view.set_wrap_mode(WrapMode::WordChar);
-	glossary_view.buffer().set_text(&working.borrow().glossary.join("\n"));
-	let glossary_scroll = ScrolledWindow::builder()
-		.min_content_height(84)
-		.child(&glossary_view)
-		.build();
-	glossary_scroll.add_css_class("field-box");
-	content.append(&glossary_scroll);
-
-	// Style rules.
-	content.append(&heading("Your style"));
-	let style_hint = Label::new(Some("One rule per line, for example: never use exclamation marks."));
-	style_hint.set_xalign(0.0);
-	style_hint.set_wrap(true);
-	style_hint.add_css_class("muted");
-	content.append(&style_hint);
-	let style_view = TextView::new();
-	style_view.set_wrap_mode(WrapMode::WordChar);
-	style_view.buffer().set_text(&working.borrow().style_rules.join("\n"));
-	let style_scroll = ScrolledWindow::builder()
-		.min_content_height(84)
-		.child(&style_view)
-		.build();
-	style_scroll.add_css_class("field-box");
-	content.append(&style_scroll);
-
-	// Custom tones.
-	content.append(&heading("Custom tones"));
-	let tones_list = GtkBox::new(Orientation::Vertical, 4);
-	content.append(&tones_list);
-	let tone_row = GtkBox::new(Orientation::Horizontal, 8);
-	let tone_label = Entry::new();
-	tone_label.set_placeholder_text(Some("Tone name"));
-	tone_label.set_width_chars(14);
-	let tone_instruction = Entry::new();
-	tone_instruction.set_placeholder_text(Some("What the tone does"));
-	tone_instruction.set_hexpand(true);
-	let add_tone_button = Button::with_label("Add tone");
-	tone_row.append(&tone_label);
-	tone_row.append(&tone_instruction);
-	tone_row.append(&add_tone_button);
-	content.append(&tone_row);
-
-	let rebuild = rebuild_tones_list;
-	rebuild(&working, &tones_list);
-	{
-		let working = working.clone();
-		let label_entry = tone_label.clone();
-		let instruction_entry = tone_instruction.clone();
-		let tones_list = tones_list.clone();
-		add_tone_button.connect_clicked(move |_| {
-			let label = label_entry.text().to_string();
-			let instruction = instruction_entry.text().to_string();
-			if working.borrow_mut().add_custom_tone(&label, &instruction) {
-				label_entry.set_text("");
-				instruction_entry.set_text("");
-				rebuild_tones_list(&working, &tones_list);
-			}
-		});
-	}
-
-	// Refresh models.
-	{
-		let url_entry = url_entry.clone();
-		let model_dropdown = model_dropdown.clone();
-		let connection_label = connection_label.clone();
-		let working = working.clone();
-		let shared = shared.clone();
-		refresh_button.connect_clicked(move |_| {
-			let url = settings::normalize_url(&url_entry.text());
-			let client = OllamaClient::new(&url, "");
-			match client.list_models() {
-				Ok(models) => {
-					let names: Vec<String> = models.iter().map(|m| m.name.clone()).collect();
-					connection_label.remove_css_class("error");
-					connection_label.set_text(&format!("Connected. {} models found.", names.len()));
-					if names.is_empty() {
-						model_dropdown.set_model(Some(&gtk::StringList::new(&["No models loaded"])));
-					} else {
-						let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-						model_dropdown.set_model(Some(&gtk::StringList::new(&refs)));
-						let chosen = working.borrow().model.clone();
-						let index = names.iter().position(|n| n == &chosen).unwrap_or(0) as u32;
-						model_dropdown.set_selected(index);
-					}
-					let mut state = shared.state.borrow_mut();
-					state.models = models;
-				}
-				Err(error) => {
-					connection_label.add_css_class("error");
-					connection_label.set_text(&error.to_string());
-				}
-			}
-		});
-	}
-
-	// Footer buttons.
-	let footer = GtkBox::new(Orientation::Horizontal, 8);
-	footer.set_halign(Align::End);
-	footer.set_margin_top(8);
-	footer.set_margin_bottom(16);
-	footer.set_margin_start(20);
-	footer.set_margin_end(20);
-	let cancel_button = Button::with_label("Cancel");
-	let save_button = Button::with_label("Save");
-	save_button.add_css_class("suggested-action");
-	footer.append(&cancel_button);
-	footer.append(&save_button);
-
-	let scroll = ScrolledWindow::builder()
-		.vexpand(true)
-		.hscrollbar_policy(gtk::PolicyType::Never)
-		.child(&content)
-		.build();
-	outer.append(&scroll);
-	outer.append(&footer);
-	window.set_child(Some(&outer));
-
-	{
-		let window = window.clone();
-		cancel_button.connect_clicked(move |_| {
-			window.close();
-		});
-	}
-	{
-		let window = window.clone();
-		let url_entry = url_entry.clone();
-		let model_dropdown = model_dropdown.clone();
-		let think_check = think_check.clone();
-		let glossary_view = glossary_view.clone();
-		let style_view = style_view.clone();
-		let working = working.clone();
-		let shared = shared.clone();
-		let modes_box = modes_box.clone();
-		let model_label = model_label.clone();
-		let main_status = main_status.clone();
-		save_button.connect_clicked(move |_| {
-			let selected_model = {
-				let state = shared.state.borrow();
-				let names = model_names(&state.models);
-				let index = model_dropdown.selected() as usize;
-				names.get(index).cloned()
-			};
-			let mut settings = working.borrow().clone();
-			settings.ollama_url = settings::normalize_url(&url_entry.text());
-			if let Some(model) = selected_model {
-				settings.model = model;
-			}
-			settings.glossary = lines(&text_of(&glossary_view));
-			settings.style_rules = lines(&text_of(&style_view));
-			settings.think = if think_check.is_active() { Some(false) } else { None };
-			settings.custom_tones.retain(|t| !t.label.trim().is_empty());
-			match settings.save() {
-				Ok(()) => {
-					let current_mode = shared.state.borrow().mode.id.clone();
-					{
-						let mut state = shared.state.borrow_mut();
-						state.settings = settings;
-						if current_mode != "fix"
-							&& !prompts::modes(&state.settings.custom_tones)
-								.iter()
-								.any(|m| m.id == current_mode)
-						{
-							state.mode = Mode::fix();
-						}
-					}
-					populate_modes(&modes_box, &shared, &shared.state.borrow().mode.id.clone());
-					refresh_model_label(&shared, &model_label);
-					set_status(&main_status, "Settings saved.", false);
-					window.close();
-				}
-				Err(error) => {
-					set_status(&main_status, &error, true);
-				}
-			}
-		});
-	}
-
-	window.present();
 }
 
 enum DialogEvent {
@@ -1035,7 +754,119 @@ fn open_word_guide_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>, input
 	window.present();
 }
 
+fn open_about_dialog(parent: &ApplicationWindow) {
+	let window = dialog_window(parent, "About Iris", 560, 460);
+	let root = GtkBox::new(Orientation::Vertical, 12);
+	root.set_margin_top(18);
+	root.set_margin_bottom(16);
+	root.set_margin_start(20);
+	root.set_margin_end(20);
+	let body = dialog_label();
+	body.set_text(&format!(
+		"Iris GTK {}\n\nA Fedora Linux front end for Iris by Abhishek (imaxisXD/iris), using GTK4 and a local Ollama model.\n\nFix your grammar, keep your voice, and change tone without sending text to a cloud service.\n\nUpstream Iris is MIT licensed. New work in this fork is licensed under the Reciprocal Public License 1.5.\n\nCode: https://github.com/imaxisXD/iris\nFork: https://github.com/bevry-vibes/iris",
+		env!("CARGO_PKG_VERSION")
+	));
+	let scroll = ScrolledWindow::builder()
+		.min_content_height(260)
+		.vexpand(true)
+		.hscrollbar_policy(gtk::PolicyType::Never)
+		.child(&body)
+		.build();
+	scroll.add_css_class("result-card");
+	root.append(&scroll);
+	let footer = GtkBox::new(Orientation::Horizontal, 8);
+	footer.set_halign(Align::End);
+	let close = Button::with_label("Close");
+	footer.append(&close);
+	root.append(&footer);
+	window.set_child(Some(&root));
+	{
+		let window = window.clone();
+		close.connect_clicked(move |_| window.close());
+	}
+	window.present();
+}
+
+fn spawn_quick_fix(tx: &Sender<UiEvent>, status_label: &Label) {
+	set_status(status_label, "Running Quick Fix on the clipboard...", false);
+	let tx = tx.clone();
+	std::thread::spawn(move || match crate::run_quick_fix() {
+		Ok(outcome) => {
+			clipboard::notify("Iris", &outcome.message);
+			let _ = tx.send(UiEvent::Notice {
+				text: outcome.message,
+				error: false,
+			});
+		}
+		Err(error) => {
+			clipboard::notify("Iris Quick Fix", &error);
+			let _ = tx.send(UiEvent::Notice {
+				text: error,
+				error: true,
+			});
+		}
+	});
+}
+
+fn spawn_update_check(tx: &Sender<UiEvent>, status_label: &Label) {
+	set_status(status_label, "Checking GitHub releases...", false);
+	let tx = tx.clone();
+	std::thread::spawn(move || {
+		let (text, error) = match updates::check_for_update(env!("CARGO_PKG_VERSION")) {
+			Ok(UpdateStatus::UpToDate { latest, .. }) => (format!("You have the latest version ({latest})."), false),
+			Ok(UpdateStatus::Available { latest, url, .. }) => {
+				let message = if url.is_empty() {
+					format!("Iris {latest} is available.")
+				} else {
+					format!("Iris {latest} is available: {url}")
+				};
+				(message, false)
+			}
+			Err(error) => (error, true),
+		};
+		let _ = tx.send(UiEvent::Notice { text, error });
+	});
+}
+
+fn free_model_memory(shared: &Rc<Shared>, tx: &Sender<UiEvent>) {
+	let target = {
+		let mut state = shared.state.borrow_mut();
+		let model = state
+			.settings
+			.resolved_model(&model_names(&state.models))
+			.or_else(|| state.loaded_model.clone())
+			.unwrap_or_default();
+		if model.is_empty() {
+			None
+		} else {
+			state.loaded_model = None;
+			Some((settings::normalize_url(&state.settings.ollama_url), model))
+		}
+	};
+	let Some((url, model)) = target else {
+		let _ = tx.send(UiEvent::Notice {
+			text: "No model is selected.".into(),
+			error: true,
+		});
+		return;
+	};
+	let tx = tx.clone();
+	std::thread::spawn(move || {
+		let client = OllamaClient::new(&url, &model);
+		let (text, error) = match client.unload_model() {
+			Ok(()) => (format!("Freed {model} from memory."), false),
+			Err(error) => (format!("Could not free model memory: {error}"), true),
+		};
+		let _ = tx.send(UiEvent::Notice { text, error });
+	});
+}
+
 pub fn build_ui(app: &Application) {
+	if let Some(existing) = MAIN_WINDOW.with(|slot| slot.borrow().clone()) {
+		apply_starting_mode_for_active_app();
+		existing.present();
+		return;
+	}
 	if let Some(settings) = gtk::Settings::default() {
 		settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Light);
 	}
@@ -1051,14 +882,18 @@ pub fn build_ui(app: &Application) {
 		Ok(models) => (models, None),
 		Err(error) => (Vec::new(), Some(error.to_string())),
 	};
+	let active_app = crate::window_state::active_app_id();
+	let initial_mode = tones::starting_mode(&settings, active_app.as_deref());
 	let shared = Rc::new(Shared {
 		state: RefCell::new(State {
 			settings,
 			models,
-			mode: Mode::fix(),
+			mode: initial_mode.clone(),
 			result: None,
 			last_applied: None,
 			keep_offered: None,
+			last_activity: Instant::now(),
+			loaded_model: None,
 			generation: 0,
 			cancel: None,
 			busy: false,
@@ -1073,6 +908,7 @@ pub fn build_ui(app: &Application) {
 		.default_height(720)
 		.build();
 	window.add_css_class("iris-window");
+	MAIN_WINDOW.with(|slot| *slot.borrow_mut() = Some(window.clone()));
 
 	let header = HeaderBar::new();
 	let header_title = Label::new(Some("Iris"));
@@ -1081,6 +917,12 @@ pub fn build_ui(app: &Application) {
 	let settings_button = Button::with_label("Settings");
 	settings_button.add_css_class("flat");
 	header.pack_end(&settings_button);
+	let menu_button = MenuButton::new();
+	menu_button.set_label("Menu");
+	menu_button.add_css_class("flat");
+	let menu_popover = Popover::new();
+	menu_button.set_popover(Some(&menu_popover));
+	header.pack_end(&menu_button);
 	let model_label = Label::new(None);
 	model_label.add_css_class("model-label");
 	header.pack_start(&model_label);
@@ -1104,7 +946,8 @@ pub fn build_ui(app: &Application) {
 
 	let modes_box = GtkBox::new(Orientation::Horizontal, 6);
 	modes_box.add_css_class("mode-bar");
-	populate_modes(&modes_box, &shared, "fix");
+	let mode_id = shared.state.borrow().mode.id.clone();
+	populate_modes(&modes_box, &shared, &mode_id);
 	root.append(&modes_box);
 
 	let input_header = GtkBox::new(Orientation::Horizontal, 8);
@@ -1221,6 +1064,13 @@ pub fn build_ui(app: &Application) {
 	root.append(&keep_bar);
 
 	window.set_child(Some(&root));
+	MAIN_REFS.with(|slot| {
+		*slot.borrow_mut() = Some(MainRefs {
+			shared: shared.clone(),
+			modes_box: modes_box.clone(),
+			model_label: model_label.clone(),
+		});
+	});
 
 	refresh_model_label(&shared, &model_label);
 	if let Some(error) = model_error {
@@ -1229,6 +1079,205 @@ pub fn build_ui(app: &Application) {
 
 	let (tx, rx): (Sender<UiEvent>, Receiver<UiEvent>) = mpsc::channel();
 	let rx = Rc::new(RefCell::new(rx));
+
+	// Header menu: the actions from the upstream menu-bar slip.
+	{
+		let menu_box = GtkBox::new(Orientation::Vertical, 4);
+		menu_box.set_margin_top(8);
+		menu_box.set_margin_bottom(8);
+		menu_box.set_margin_start(8);
+		menu_box.set_margin_end(8);
+		let item = |label: &str| {
+			let button = Button::with_label(label);
+			button.add_css_class("flat");
+			button.set_halign(Align::Fill);
+			button
+		};
+		let check_item = item("Check text");
+		{
+			let check_button = check_button.clone();
+			let popover = menu_popover.clone();
+			check_item.connect_clicked(move |_| {
+				popover.popdown();
+				check_button.emit_clicked();
+			});
+		}
+		let quick_item = item("Quick Fix");
+		{
+			let popover = menu_popover.clone();
+			let status = status_label.clone();
+			let tx = tx.clone();
+			quick_item.connect_clicked(move |_| {
+				popover.popdown();
+				spawn_quick_fix(&tx, &status);
+			});
+		}
+		let memory_item = item("Free model memory");
+		{
+			let popover = menu_popover.clone();
+			let shared = shared.clone();
+			let tx = tx.clone();
+			memory_item.connect_clicked(move |_| {
+				popover.popdown();
+				free_model_memory(&shared, &tx);
+			});
+		}
+		let setup_item = item("Setup...");
+		{
+			let popover = menu_popover.clone();
+			let window = window.clone();
+			let shared = shared.clone();
+			let modes_box = modes_box.clone();
+			let model_label = model_label.clone();
+			let status = status_label.clone();
+			setup_item.connect_clicked(move |_| {
+				popover.popdown();
+				crate::setup_ui::open_setup(&window, &shared, &modes_box, &model_label, &status);
+			});
+		}
+		let settings_item = item("Settings");
+		{
+			let popover = menu_popover.clone();
+			let settings_button = settings_button.clone();
+			settings_item.connect_clicked(move |_| {
+				popover.popdown();
+				settings_button.emit_clicked();
+			});
+		}
+		let update_item = item("Check for updates...");
+		{
+			let popover = menu_popover.clone();
+			let status = status_label.clone();
+			let tx = tx.clone();
+			update_item.connect_clicked(move |_| {
+				popover.popdown();
+				spawn_update_check(&tx, &status);
+			});
+		}
+		let about_item = item("About Iris");
+		{
+			let popover = menu_popover.clone();
+			let window = window.clone();
+			about_item.connect_clicked(move |_| {
+				popover.popdown();
+				open_about_dialog(&window);
+			});
+		}
+		let quit_item = item("Quit Iris");
+		{
+			let popover = menu_popover.clone();
+			let app = app.clone();
+			quit_item.connect_clicked(move |_| {
+				popover.popdown();
+				app.quit();
+			});
+		}
+		menu_box.append(&check_item);
+		menu_box.append(&quick_item);
+		menu_box.append(&memory_item);
+		menu_box.append(&gtk::Separator::new(Orientation::Horizontal));
+		menu_box.append(&setup_item);
+		menu_box.append(&settings_item);
+		menu_box.append(&update_item);
+		menu_box.append(&about_item);
+		menu_box.append(&gtk::Separator::new(Orientation::Horizontal));
+		menu_box.append(&quit_item);
+		menu_popover.set_child(Some(&menu_box));
+	}
+
+	// StatusNotifierItem tray menu when a tray host is available.
+	if std::env::var("IRIS_GTK_NO_TRAY").is_err() {
+		let (tray_tx, tray_rx) = mpsc::channel::<TrayAction>();
+		match tray::Tray::start(tray_tx) {
+			Ok(tray) => TRAY.with(|slot| *slot.borrow_mut() = Some(tray)),
+			Err(error) => eprintln!("iris-gtk: tray unavailable: {error}"),
+		}
+		let tray_rx = Rc::new(RefCell::new(tray_rx));
+		let window = window.clone();
+		let shared = shared.clone();
+		let modes_box = modes_box.clone();
+		let model_label = model_label.clone();
+		let status_label = status_label.clone();
+		let check_button = check_button.clone();
+		let settings_button = settings_button.clone();
+		let app = app.clone();
+		let tx = tx.clone();
+		glib::timeout_add_local(Duration::from_millis(100), move || {
+			let Ok(receiver) = tray_rx.try_borrow() else {
+				return glib::ControlFlow::Continue;
+			};
+			while let Ok(action) = receiver.try_recv() {
+				match action {
+					TrayAction::Show => window.present(),
+					TrayAction::Check => check_button.emit_clicked(),
+					TrayAction::QuickFix => spawn_quick_fix(&tx, &status_label),
+					TrayAction::FreeMemory => free_model_memory(&shared, &tx),
+					TrayAction::Setup => {
+						crate::setup_ui::open_setup(&window, &shared, &modes_box, &model_label, &status_label)
+					}
+					TrayAction::Settings => settings_button.emit_clicked(),
+					TrayAction::Updates => spawn_update_check(&tx, &status_label),
+					TrayAction::Quit => app.quit(),
+				}
+			}
+			glib::ControlFlow::Continue
+		});
+	}
+
+	// Free the model after the configured idle time.
+	{
+		let shared = shared.clone();
+		let tx = tx.clone();
+		glib::timeout_add_local(Duration::from_secs(30), move || {
+			let target = {
+				let mut state = shared.state.borrow_mut();
+				let minutes = state.settings.idle_minutes;
+				if state.busy || minutes == 0 {
+					None
+				} else if state.last_activity.elapsed() >= Duration::from_secs(minutes as u64 * 60) {
+					state
+						.loaded_model
+						.take()
+						.map(|model| (settings::normalize_url(&state.settings.ollama_url), model))
+				} else {
+					None
+				}
+			};
+			if let Some((url, model)) = target {
+				let tx = tx.clone();
+				std::thread::spawn(move || {
+					let client = OllamaClient::new(&url, &model);
+					let (text, error) = match client.unload_model() {
+						Ok(()) => (format!("Freed {model} from memory after idle."), false),
+						Err(error) => (format!("Could not free model memory: {error}"), true),
+					};
+					let _ = tx.send(UiEvent::Notice { text, error });
+				});
+			}
+			glib::ControlFlow::Continue
+		});
+	}
+
+	// Optional update check at launch.
+	if shared.state.borrow().settings.auto_check_updates {
+		let tx = tx.clone();
+		std::thread::spawn(move || {
+			if let Ok(UpdateStatus::Available { latest, url, .. }) =
+				updates::check_for_update(env!("CARGO_PKG_VERSION"))
+			{
+				let text = if url.is_empty() {
+					format!("Iris {latest} is available.")
+				} else {
+					format!("Iris {latest} is available: {url}")
+				};
+				let _ = tx.send(UiEvent::Notice {
+					text: text.clone(),
+					error: false,
+				});
+				clipboard::notify("Iris update", &text);
+			}
+		});
+	}
 	{
 		let shared = shared.clone();
 		let result_label = result_label.clone();
@@ -1508,7 +1557,13 @@ pub fn build_ui(app: &Application) {
 		let model_label = model_label.clone();
 		let status_label = status_label.clone();
 		settings_button.connect_clicked(move |_| {
-			open_settings(&parent, &shared, &modes_box, &model_label, &status_label);
+			crate::settings_ui::open_settings(&parent, &shared, &modes_box, &model_label, &status_label);
+		});
+	}
+	if std::env::var("IRIS_GTK_OPEN_SETTINGS").is_ok() {
+		let settings_button = settings_button.clone();
+		glib::timeout_add_local_once(Duration::from_millis(200), move || {
+			settings_button.emit_clicked();
 		});
 	}
 	// Ctrl+Enter runs a check.
@@ -1534,6 +1589,7 @@ pub fn build_ui(app: &Application) {
 	{
 		let shared = shared.clone();
 		window.connect_close_request(move |_| {
+			MAIN_WINDOW.with(|slot| *slot.borrow_mut() = None);
 			if let Some(cancel) = shared.state.borrow_mut().cancel.take() {
 				cancel.store(true, Ordering::Relaxed);
 			}
@@ -1584,5 +1640,17 @@ pub fn build_ui(app: &Application) {
 	window.present();
 	if let Some(saved) = shared.state.borrow().settings.window_geometry {
 		crate::window_state::schedule_restore(saved);
+	}
+	let needs_setup = !shared.state.borrow().settings.onboarded;
+	let force_setup = std::env::var("IRIS_GTK_OPEN_SETUP").is_ok();
+	if force_setup || (needs_setup && std::env::var("IRIS_GTK_SKIP_SETUP").is_err()) {
+		let window = window.clone();
+		let shared = shared.clone();
+		let modes_box = modes_box.clone();
+		let model_label = model_label.clone();
+		let status_label = status_label.clone();
+		glib::timeout_add_local_once(Duration::from_millis(250), move || {
+			crate::setup_ui::open_setup(&window, &shared, &modes_box, &model_label, &status_label);
+		});
 	}
 }

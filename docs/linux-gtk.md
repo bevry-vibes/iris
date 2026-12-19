@@ -57,14 +57,34 @@ Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
 - When the draft is mostly another language (Hindi, Hinglish, Devanagari, Spanish, and others), **Fix** translates it to English and shows the original underneath.
 - Press **Use**, then edit the text back. If you restore a word Iris changed, Iris asks **keep "word"?** and adds it to Words when you choose **Keep it**.
 
+The **Menu** button in the title bar has the actions from the upstream menu-bar slip:
+
+- **Check text** starts a check.
+- **Quick Fix** reads the clipboard, fixes it, and puts the result back on the clipboard.
+- **Free model memory** unloads the Ollama model.
+- **Setup...** opens the first-run wizard again.
+- **Settings** opens the settings pages.
+- **Check for updates...** asks GitHub for the latest release of this fork.
+- **About Iris** and **Quit Iris**.
+
+A StatusNotifierItem tray icon appears when the desktop has an AppIndicator host (GNOME needs the AppIndicator extension).
+Its menu has the same actions.
+The app frees the model from Ollama memory after the idle time in General.
+
+On first launch, **Set up Iris** has three steps: welcome, Ollama connection and model, and a practice sentence.
+
+## Settings pages
+
 Open **Settings** to change:
 
-- the Ollama server URL (default: `http://127.0.0.1:11434`, or `OLLAMA_HOST` when the setting is empty);
-- the Ollama model;
-- the **Disable model thinking** option for faster replies from thinking models;
-- **Words to never change**, one word or phrase per line;
-- **Your style**, one rule per line;
-- custom tones and their instructions.
+- **General**: starting tone, marked-up result or plain text, idle minutes, start at login, and update checks at launch.
+- **Tones**: reorder tones, hide tones from the mode bar, add and remove custom tones, and edit style rules.
+- **Words**: words and phrases Iris never changes.
+- **Apps**: apps where Iris is turned off (password managers are on the list at start) and a starting tone for each app.
+- **Shortcuts**: Open Iris and Quick Fix shortcuts, with **Install GNOME shortcuts** to register them as GNOME custom shortcuts.
+- **Model & memory**: Ollama server URL, model list, **Disable model thinking**, loaded models, **Free model memory**, and **Pull a model**.
+- **Updates**: check GitHub releases and read the upstream changelog.
+- **Privacy** and **About**.
 
 Settings are stored in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`).
 Iris remembers the main-window position and size in `windowGeometry` and restores them on the next launch, clamped to the current screen layout.
@@ -76,6 +96,8 @@ Context menus use the stock GTK widgets and theme.
 The binary also runs without a display:
 
 ```bash
+iris-gtk --open
+iris-gtk --quick-fix
 iris-gtk --smoke-test
 iris-gtk --list-models
 iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
@@ -84,6 +106,9 @@ iris-gtk --check "hey, can u look at the deploy" --mode professional --model qwe
 iris-gtk --lookup serendipity
 printf 'hey team, i has a error' | iris-gtk --check - --mode fix
 ```
+
+The `--open` command opens the window or focuses the running window.
+The `--quick-fix` command reads the clipboard, fixes it, writes the result back, and shows a notification when `notify-send` is available.
 
 Options:
 
@@ -100,24 +125,35 @@ Environment variables:
 - `IRIS_OLLAMA_MODEL`: default model when the settings file has no model.
 - `IRIS_GTK_HOME`: directory that holds `settings.json`, for tests.
 - `IRIS_GTK_BACKEND=wayland`: use native Wayland instead of XWayland.
+- `IRIS_GTK_NO_TRAY=1`: do not start the StatusNotifierItem tray.
+- `IRIS_GTK_SKIP_SETUP=1`: skip the first-run setup wizard.
 - `IRIS_GTK_PREFILL`: initial editor text, for tests.
 - `IRIS_GTK_AUTOCHECK`: start a check at launch when set, for tests and screenshots.
+- `IRIS_GTK_OPEN_SETTINGS`: open Settings at launch, for tests.
+- `IRIS_GTK_OPEN_SETUP`: open Setup at launch, for tests.
 
 ## How it works
 
 The `gtk/` crate has these modules:
 
-- `app.rs` builds the GTK4 window, settings dialog, mode buttons, diff view, and word-insight dialogs.
-- `checker.rs` runs one check: protect, prompt, stream, restore, guard, and diff.
+- `app.rs` builds the GTK4 window, header menu, mode buttons, diff view, word-insight dialogs, idle timer, and tray polling.
+- `settings_ui.rs` builds the nine Settings pages (General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, About).
+- `setup_ui.rs` builds the three-step first-run wizard.
+- `checker.rs` runs one check: protect, prompt, stream, restore, guard, and diff; it also runs change explanations and word lookups.
 - `protector.rs` masks mentions, links, code, emails, emoji shortcodes, and glossary terms with `{{n}}` placeholders.
 - `prompts.rs` holds the Fix, tone, translate, explanation, and word-guide prompts and the custom tones.
 - `fix_guard.rs` cleans model wrappers, strips thinking blocks, rejects off-task answers, and judges Fix edits.
 - `language.rs` detects non-English drafts for automatic translation.
 - `learn.rs` detects words the writer puts back after applying a result.
 - `diff.rs` computes the word diff, changed-word count, and changed-word pairs.
-- `ollama.rs` calls `/api/tags`, `/api/version`, and streaming `/api/chat`.
-- `settings.rs` reads and writes `settings.json`.
-- `window_state.rs` reads and restores the main-window rectangle through X11.
+- `tones.rs` owns tone order, hidden tones, defaults, and per-app starting tones.
+- `shortcuts.rs` parses shortcuts and installs GNOME custom shortcuts.
+- `clipboard.rs` reads, writes, and notifies through `wl-clipboard`, `xsel`, or `xclip`.
+- `tray.rs` provides the StatusNotifierItem menu through `ksni`.
+- `updates.rs` checks the fork's GitHub releases on request.
+- `ollama.rs` calls `/api/tags`, `/api/version`, `/api/ps`, `/api/chat`, `/api/generate`, and `/api/pull`.
+- `settings.rs` reads and writes `settings.json` and the XDG autostart entry.
+- `window_state.rs` reads and restores the main-window rectangle and the active X11 app through X11.
 
 The rules follow the upstream Iris Swift and GPUI implementations.
 The crate keeps the upstream MIT notice in the source comments.
@@ -130,7 +166,10 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 
 ## Limits
 
-- Wayland global hotkeys and active-application text capture are not implemented. Use **Paste** and **Copy result** to move text between Iris and other apps.
+- Native Wayland blocks global keyboard grabs and active-window text capture. The GTK app uses XWayland for window position, per-app detection, and global shortcuts. Quick Fix reads and writes the clipboard, so copy the text first and paste the result after.
+- GNOME custom shortcuts are registered through `gsettings` by the **Install GNOME shortcuts** button and call `iris-gtk --open` and `iris-gtk --quick-fix`. Keyboard focus is never read from password fields.
+- The GNOME top bar shows the tray icon only with an AppIndicator extension. The header **Menu** button always has the same actions.
 - The GTK app talks to an HTTP Ollama URL. Use the local default URL or a plain HTTP URL on your network.
 - Input is limited to 6000 characters per check, matching upstream Iris.
-- The selected Ollama model controls the quality of the fix or rewrite. Small models can make small or incorrect edits.
+- Update checks open a release link. The app does not self-update.
+- The selected Ollama model controls the quality of the fix, rewrite, explanation, translation, and word guide. Small models can make small or incorrect edits.
