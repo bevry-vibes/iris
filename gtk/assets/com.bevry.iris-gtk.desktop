@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Iris (GTK)
+Name=Iris
 GenericName=Grammar and tone checker
 Comment=Fix grammar and change tone with local Ollama
 Exec=iris-gtk
