@@ -14,7 +14,7 @@ See [docs/linux.md](../docs/linux.md) for install, build, settings, and command-
 - `src/checker.rs`: protect, prompt, Ollama chat, restore, guard, diff, explanation, and word-guide pipeline.
 - `src/ollama.rs`: Ollama HTTP/HTTPS client for tags, version, chat, generate, pull, and running models, with custom CA and mTLS PEM support.
 - `src/protector.rs`: protected-span masker and restorer.
-- `src/prompts.rs`: Fix, tone, translate, explain, and word-guide prompts.
+- `src/prompts.rs`: Fix, concise tone, tidy, translate, explain, and word-guide prompts.
 - `src/fix_guard.rs`: answer cleanup, off-task guard, and Fix verdict.
 - `src/language.rs`: non-English draft detection.
 - `src/learn.rs`: detects words put back after applying a result.
@@ -53,6 +53,6 @@ Test hooks:
 - `IRIS_EXIT_AFTER_MS=<ms>` quits cleanly after the delay for `scripts/smoke-ui.sh` headless UI checks.
 - `IRIS_UI_TEST_FIX` + `IRIS_UI_TEST_FLOW=1` inject a fixed result and drive the Check → Use flow for the UI interaction test.
 - `IRIS_UI_TEST_HOLD=1` keeps the mocked Check → Use flow open for `scripts/visual-ui.sh` screenshots.
+- `IRIS_UPDATE_BIN` overrides the binary installed by self-update.
 
 Visual regression tests live in `../scripts/visual-ui.sh` with checked-in baselines in `../scripts/visual-baselines/`. Run `xvfb-run -a -s '-screen 0 1280x800x24' scripts/visual-ui.sh` after building; set `IRIS_UPDATE_VISUAL=1` only for intentional UI changes.
-- `IRIS_UPDATE_BIN` overrides the binary installed by self-update.

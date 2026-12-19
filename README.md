@@ -123,7 +123,7 @@ The signing step gives your builds a stable identity, so the Accessibility permi
 
 ## Linux (Fedora, GTK, Ollama)
 
-This fork adds the native GTK4 app **Iris** for Fedora Linux in `gtk/` (command `iris`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris. It includes the first-run setup wizard, Settings pages, header menu, tray menu, GNOME shortcuts with a tap-twice Ctrl Quick Fix trigger, direct focused-app Quick Fix through AT-SPI accessibility, automatic translation, word learning, signed updates with Ed25519 and SHA-256 verification, HTTPS Ollama URLs including custom CA and mTLS client certificates, change explanations, and word guides for definitions, usage, and etymology.
+This fork adds the native GTK4 app **Iris** for Fedora Linux in `gtk/` (command `iris`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with prompts, protected-text rules, and the diff view ported from upstream Iris plus Linux/Ollama tone-retry and guard fixes. It includes the first-run setup wizard, Settings pages, header menu, tray menu, GNOME shortcuts with a tap-twice Ctrl Quick Fix trigger, direct focused-app Quick Fix through AT-SPI accessibility, automatic translation, word learning, signed updates with Ed25519 and SHA-256 verification, HTTPS Ollama URLs including custom CA and mTLS client certificates, change explanations, and word guides for definitions, usage, and etymology.
 
 <img src="docs/images/linux.png" width="700" alt="Iris window on Fedora: a draft with grammar errors, the fixed result with removed words struck through and added words in pink, and a status line with changed-word count, timing, and model name.">
 
@@ -138,6 +138,8 @@ scripts/build-linux.sh
 scripts/install-linux.sh
 iris
 ```
+
+After rebuilding or installing locally, restart any running `iris` window or Flatpak instance so the live process uses the new binary.
 
 Use the window to paste text, pick **Fix** or a tone, and press **Fix and rewrite** (`Ctrl+Enter`). Open **Settings** for General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, and About. Use the **Menu** button for Check text, Quick Fix, Free model memory, Setup, Settings, updates, About, and Quit. Settings live in `~/.config/bevry-iris/settings.json`.
 

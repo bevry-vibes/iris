@@ -63,8 +63,8 @@ The check pipeline (`checker.rs`) follows upstream `Rewriter`:
 8. Apply the upstream dash/emoji guards and compute the word diff (`diff.rs`).
 9. Return text, segments, verdict, changed-word count, translation flag, latency, and model name.
 
-A failed guard attempt retries once with a strict editor prompt and a temperature of 0.3.
-An explicit "nothing to correct" answer returns the draft unchanged.
+Fix and translation attempts retry once with a strict editor prompt and a temperature of 0.3.
+Tone checks use a concise single-turn prompt with thinking off first, then a strict retry, a thinking-enabled concise retry, a standard-prompt retry, and a tidy-only last resort; sensitive Funny drafts go straight to tidy-only turns. An explicit "nothing to correct" answer returns the draft unchanged.
 
 The command line uses the same pipeline without starting GTK.
 CLI options: `--open`, `--quick-fix`, `--install-shortcuts`, `--check`, `--lookup`, `--list-models`, `--smoke-test`, `--version`, and `--help`.
@@ -122,7 +122,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 }
 ```
 
-`model` empty means "use the first installed Ollama model".
+`model` empty means "use the preferred installed model": `nemotron-3-nano:4b`, then `qwen3:1.7b`, then `granite3.3:2b`, then `qwen3:0.6b`, falling back to the first sorted model.
 `think` values are `null` (Ollama default), `false` (disable thinking), or `true`.
 `windowGeometry` stores the main window's X11 root rectangle and is restored on the next launch, clamped to the current root size.
 `toneOrder` and `hiddenTones` control the mode bar; `defaultMode` and `appModes` choose the starting tone.
@@ -134,7 +134,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 
 ### Prompts and protection
 
-- Fix prompt and tone instructions are ports of `Sources/IrisCore/Prompts.swift`.
+- Fix prompts and built-in tone instructions are ported from `Sources/IrisCore/Prompts.swift`; the Ollama tone path adds the concise single-turn framing, sensitive Funny tidy rule, retries, and guard cleanup documented below.
 - Placeholders use `{{n}}` with one-based indexes, matching upstream.
 - Built-in patterns run in the upstream order: existing placeholders, fenced code, inline code, Slack tokens, URLs, emails, mentions, channels, emoji shortcodes, then the glossary.
 - The glossary is case-sensitive and respects word boundaries.
@@ -173,7 +173,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 - **Word insights.** Explain sends the draft, result, listed change pairs, and any selected sentence for focus; Word guide asks for definition, usage guide, and etymology as three sections, taking a word selected in the result first.
 - **Grounded explanations.** Small models invented grammar labels and nonexistent removals when explaining `help me good english` (for example calling "help" a pronoun and "good" removed). The explain prompt now forbids unlisted changes, and `checker::explanation_is_grounded` requires every changed word to appear and rejects unlisted additions or removals. Ungrounded responses fall back to an exact deterministic change list, which still matches the diff on screen.
 - **Selection-aware insights.** Selecting text in the result label takes priority for **Word guide** (falling back to an editor selection). **Explain** passes the selection as `<focus>` alongside the whole draft and result for context, grounds only against the changes touching that selection, and filters the deterministic fallback to the same subset. Diff markup inserts a space between adjacent strikethrough, normal, and added runs because Pango spans have no horizontal margin.
-- **Tone output hygiene.** Small Ollama models treated tone prompts as chat, echoed `<message>`/`<response>` wrappers, repeated the whole rewrite, echoed literal `{{1}}` placeholder examples, leaked `/think`, or replied to first-person drafts in second person. Prompts no longer include literal placeholder examples or the terse-English Fix example (deterministic repair handles that case); cleaning strips wrapper elements, stray `/think`, duplicate copies, and invented placeholders while preserving the writer's own tags via protection. Chat/meta replies and perspective flips are rejected and retried with the strict editor prompt; if both attempts fail, the UI shows an explicit off-task error instead of a chat reply.
+- **Tone output hygiene.** Small Ollama models treated tone prompts as chat, echoed `<message>`/`<response>` wrappers, repeated the whole rewrite, echoed literal `{{1}}` placeholder examples, leaked `/think`, or replied to first-person drafts in second person. Prompts no longer include literal placeholder examples or the terse-English Fix example (deterministic repair handles that case); cleaning strips wrapper elements, stray `/think`, duplicate copies, and invented placeholders while preserving the writer's own tags via protection. Chat/meta replies and perspective flips are rejected and retried through the tone fallback chain; if no tone attempt yields usable text, the final tidy fallback returns a corrected draft instead of a chat reply or off-task error.
 - **Language check without Foundation.** Linux has no Apple NaturalLanguage framework, so `language.rs` uses script ratios plus small function-word lists for Hinglish, Spanish, French, German, and Portuguese.
 - **Keep words.** After **Use**, edits to the editor are compared with the applied result; a restored changed word offers **Keep it** and adds the word to the glossary.
 - **Quick Fix on Wayland.** XTest fake keys from XWayland do not reach XWayland windows under GNOME Wayland, even though the XTest extension is advertised. AT-SPI over D-Bus reads and replaces the focused editable text box for GTK, Qt, Chromium/Electron, and other accessible apps on both Wayland and XWayland. XTest remains the X11-session fallback, and the clipboard is the final fallback. AT-SPI `SetTextContents` is verified against the unchanged text before replacing; translations and heavy rewrites are never pasted in place. AT-SPI refuses password fields; the X11 XTest fallback cannot inspect field roles, so excluded apps cover password managers there.

@@ -31,15 +31,15 @@
   <screenshots>
     <screenshot type="default">
       <caption>Fix and tone checks with a word diff</caption>
-      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.12.0/docs/images/linux.png</image>
+      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.13.4/docs/images/linux.png</image>
     </screenshot>
     <screenshot>
       <caption>Settings and Ollama model selection</caption>
-      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.12.0/docs/images/linux-settings.png</image>
+      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.13.4/docs/images/linux-settings.png</image>
     </screenshot>
     <screenshot>
       <caption>First-run setup wizard</caption>
-      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.12.0/docs/images/linux-setup.png</image>
+      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.13.4/docs/images/linux-setup.png</image>
     </screenshot>
   </screenshots>
   <releases>

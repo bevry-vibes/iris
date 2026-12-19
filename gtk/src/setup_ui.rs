@@ -257,7 +257,11 @@ pub fn open_setup(
 		pull_button.clone().connect_clicked(move |_| {
 			let name = pull_entry.text().trim().to_string();
 			if name.is_empty() {
-				set_status(&pull_status, "Enter a model name, for example qwen3:1.7b.", true);
+				set_status(
+					&pull_status,
+					"Enter a model name, for example nemotron-3-nano:4b.",
+					true,
+				);
 				return;
 			}
 			let url = settings::normalize_url(&url_entry.text());

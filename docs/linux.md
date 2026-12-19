@@ -55,6 +55,7 @@ iris
 `scripts/build-linux.sh` builds the release binary, stages it in `dist/iris-linux-<arch>/`, and writes `dist/iris-linux-<arch>.tar.gz` with a `.sha256` file.
 `scripts/install-linux.sh` installs the binary to `~/.local/bin/iris`, the desktop entry to `~/.local/share/applications/com.bevry.iris.desktop`, and the icon to the hicolor icon theme.
 Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
+After installing or rebuilding locally, restart any running `iris` window or Flatpak instance so the live process loads the new binary (and refresh a `~/.local/bin/iris` symlink if you use one rather than copying the binary).
 Run the headless UI smoke suite with `xvfb-run -a scripts/smoke-ui.sh` and the screenshot regression suite with `xvfb-run -a -s '-screen 0 1280x800x24' scripts/visual-ui.sh`. After an intentional UI change, recompute the checked-in baselines with `IRIS_UPDATE_VISUAL=1 xvfb-run -a -s '-screen 0 1280x800x24' scripts/visual-ui.sh` and inspect the updated PNGs under `scripts/visual-baselines/`.
 
 The `release` GitHub Actions workflow builds Linux tarballs for x86_64 and aarch64 on tags matching `v*`, signs each tarball with Ed25519 (`openssl pkeyutl`), verifies it against `gtk/assets/iris-release-public.pem`, and attaches every `.tar.gz`, `.tar.gz.sha256`, and `.tar.gz.sig` file to the GitHub release. The private key is stored only in the repository secret `IRIS_RELEASE_SIGNING_KEY`.
@@ -254,7 +255,7 @@ The `gtk/` crate has these modules:
 The rules follow the upstream Iris Swift and GPUI implementations.
 The crate keeps the upstream MIT notice in the source comments.
 
-The check retries once with a strict editor prompt when a model answers about the text instead of rewriting it, and accepts an explicit "nothing to correct" reply as unchanged.
+The check retries with a strict editor prompt when a model answers about the text instead of rewriting it; tone checks also try concise single-turn and thinking-aware retries plus a tidy fallback, and accept an explicit "nothing to correct" reply as unchanged.
 
 The app sends text only to the Ollama server URL in the settings.
 Protected spans are replaced with placeholders before the model sees the text.
