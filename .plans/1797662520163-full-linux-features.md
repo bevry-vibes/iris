@@ -1,0 +1,23 @@
+* Assisted-by: OpenCode · DeepSeek V4.1 Flash <opencode-opencodego-deepseekv41flash@local>
+* Companion: [1797662520163-full-linux-features.companion.md](1797662520163-full-linux-features.companion.md)
+
+# Full Fedora GTK parity and word insights
+
+## goal
+
+Add the missing Iris functionality to the Fedora GTK app, fix the off-task false positive for short imperatives, and add word insights (explanations, definitions, usage guides, etymology).
+
+## phases
+
+1. **Check reliability and insights.** Strengthen Fix and tone prompts against Ollama models, add an automatic retry with a strict editor prompt, accept explicit no-change replies, add explanation and word-guide prompts, dialogs, and CLI flags, and add tests.
+2. **Language handling and learning words.** Port the non-English check and translation prompt, show translated results with the original, add revert detection to learn glossary words, and show keep-word prompts.
+3. **Settings screens.** Split Settings into pages: General, Tones, Words, Apps, Shortcuts, Model and memory, Updates, Privacy, and About. Persist tone order, hidden tones, default mode, per-app tones, excluded apps, shortcuts, idle minutes, autostart, onboarding, and update preferences.
+4. **Desktop integration.** Add first-run setup, a header menu and tray/menu actions, global shortcuts, clipboard quick fix, Ollama model memory release and idle unload, autostart, and update checking.
+5. **Verification and docs.** Run unit tests, build the Fedora package, exercise the new flows, update docs and DESIGN.md, and push commits as each phase lands.
+
+## verification
+
+- `(cd gtk && cargo test --locked)` passes with tests for retry, insights, translation, learning, settings, and shortcuts.
+- `scripts/build-linux-gtk.sh` builds and stages the package.
+- CLI checks cover `--explain`, `--lookup`, and a short imperative input such as `make me better english`.
+- Window geometry and launcher behavior stay unchanged.

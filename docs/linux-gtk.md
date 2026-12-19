@@ -50,7 +50,9 @@ Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
 - Select **Fix** or a tone: **Professional**, **Friendly**, **Shorter**, **Clearer**, **Funny**, or a custom tone.
 - Press **Fix and rewrite** or `Ctrl+Enter`.
 - Read the diff: removed words have a strike-through and added words are bold on pink.
-- Press **Copy result** to copy the answer, or **Use result** to put it in the editor.
+- Press **Copy** to copy the answer, or **Use** to put it in the editor.
+- Press **Explain** to see why each change was made and short word notes for the changed words.
+- Press **Word guide** to look up a word or phrase: its definition, usage guide, and etymology. Select a word in the editor first to look it up directly.
 - Press **Paste** to read text from the clipboard.
 
 Open **Settings** to change:
@@ -75,7 +77,9 @@ The binary also runs without a display:
 iris-gtk --smoke-test
 iris-gtk --list-models
 iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
+iris-gtk --check "hey team, i has a error in the deploy script" --mode fix --explain
 iris-gtk --check "hey, can u look at the deploy" --mode professional --model qwen3:1.7b --json
+iris-gtk --lookup serendipity
 printf 'hey team, i has a error' | iris-gtk --check - --mode fix
 ```
 
@@ -84,7 +88,9 @@ Options:
 - `--mode <id>`: `fix`, `professional`, `friendly`, `concise`, `clearer`, `funny`, or a custom tone ID.
 - `--model <name>`: overrides the model in `settings.json`.
 - `--ollama-url <url>`: overrides the Ollama URL.
-- `--json`: prints JSON for `--check`, `--list-models`, and `--smoke-test`.
+- `--explain`: with `--check`, explains each change and gives word notes.
+- `--lookup <word>`: prints a definition, usage guide, and etymology for a word or phrase.
+- `--json`: prints JSON for `--check`, `--lookup`, `--list-models`, and `--smoke-test`.
 
 Environment variables:
 
@@ -99,10 +105,10 @@ Environment variables:
 
 The `gtk/` crate has these modules:
 
-- `app.rs` builds the GTK4 window, settings dialog, mode buttons, and diff view.
+- `app.rs` builds the GTK4 window, settings dialog, mode buttons, diff view, and word-insight dialogs.
 - `checker.rs` runs one check: protect, prompt, stream, restore, guard, and diff.
 - `protector.rs` masks mentions, links, code, emails, emoji shortcodes, and glossary terms with `{{n}}` placeholders.
-- `prompts.rs` holds the Iris Fix and tone instructions and the custom tones.
+- `prompts.rs` holds the Fix, tone, translate, explanation, and word-guide prompts and the custom tones.
 - `fix_guard.rs` cleans model wrappers, strips thinking blocks, rejects off-task answers, and judges Fix edits.
 - `diff.rs` computes the word diff and changed-word count.
 - `ollama.rs` calls `/api/tags`, `/api/version`, and streaming `/api/chat`.
@@ -111,6 +117,8 @@ The `gtk/` crate has these modules:
 
 The rules follow the upstream Iris Swift and GPUI implementations.
 The crate keeps the upstream MIT notice in the source comments.
+
+The check retries once with a strict editor prompt when a model answers about the text instead of rewriting it, and accepts an explicit "nothing to correct" reply as unchanged.
 
 The app sends text only to the Ollama server URL in the settings.
 Protected spans are replaced with placeholders before the model sees the text.

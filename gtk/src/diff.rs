@@ -261,6 +261,41 @@ pub fn diff(old: &str, new: &str) -> Vec<Seg> {
 	merge(absorbing_spaces(raw))
 }
 
+fn word_tokens(s: &str) -> Vec<String> {
+	tokenize(s)
+		.into_iter()
+		.filter(|token| token.chars().any(char::is_alphanumeric))
+		.collect()
+}
+
+/// Pairs the removed and added words in each change run, for explanation and word guidance.
+pub fn changed_word_pairs(segments: &[Seg]) -> Vec<(String, String)> {
+	fn flush(removed: &mut Vec<String>, added: &mut Vec<String>, out: &mut Vec<(String, String)>) {
+		let count = removed.len().max(added.len());
+		for index in 0..count {
+			let from = removed.get(index).cloned().unwrap_or_default();
+			let to = added.get(index).cloned().unwrap_or_default();
+			if !from.is_empty() || !to.is_empty() {
+				out.push((from, to));
+			}
+		}
+		removed.clear();
+		added.clear();
+	}
+	let mut out = Vec::new();
+	let mut removed = Vec::new();
+	let mut added = Vec::new();
+	for segment in segments {
+		match segment {
+			Seg::Removed(s) => removed.extend(word_tokens(s)),
+			Seg::Added(s) => added.extend(word_tokens(s)),
+			Seg::Same(_) => flush(&mut removed, &mut added, &mut out),
+		}
+	}
+	flush(&mut removed, &mut added, &mut out);
+	out
+}
+
 /// Counts words the same way as the Iris `FixGuard.wordCount` helper.
 pub fn word_count(s: &str) -> usize {
 	let mut count = 0usize;
@@ -339,5 +374,20 @@ mod tests {
 	fn counts_words() {
 		assert_eq!(word_count("hey team, don't stop"), 4);
 		assert_eq!(word_count(""), 0);
+	}
+
+	#[test]
+	fn pairs_changed_words() {
+		let segments = diff("i has a error", "I have an error");
+		assert_eq!(
+			changed_word_pairs(&segments),
+			vec![
+				("i".to_string(), "I".to_string()),
+				("has".to_string(), "have".to_string()),
+				("a".to_string(), "an".to_string()),
+			]
+		);
+		let removed = changed_word_pairs(&[Seg::Removed("very ".into()), Seg::Same("good".into())]);
+		assert_eq!(removed, vec![("very".to_string(), String::new())]);
 	}
 }

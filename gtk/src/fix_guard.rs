@@ -419,6 +419,24 @@ const OFF_TASK_MARKERS: [&str; 25] = [
 	"as an ai",
 ];
 
+/// True when a short model reply says the draft needs no changes.
+pub fn indicates_no_change(output: &str) -> bool {
+	let lower = output.to_lowercase();
+	[
+		"nothing to correct",
+		"no mistakes",
+		"no errors",
+		"already correct",
+		"no changes needed",
+		"no change needed",
+		"already fine",
+		"looks correct",
+		"looks good",
+	]
+	.iter()
+	.any(|marker| lower.contains(marker))
+}
+
 /// Checks whether the model answered about the text instead of returning the text.
 pub fn is_off_task(output: &str, input: &str, is_fix: bool) -> bool {
 	let lower = output.to_lowercase();
@@ -542,5 +560,6 @@ mod tests {
 		));
 		assert!(is_off_task("I'm doing great", "you're doing great", false));
 		assert!(is_off_task("(here is a note)", "fix my grammar", true));
+		assert!(indicates_no_change("Nothing to correct. The text is already fine."));
 	}
 }

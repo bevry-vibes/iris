@@ -27,6 +27,7 @@ Iris GTK for Fedora Linux
 Usage:
   iris-gtk                              Open the GTK window
   iris-gtk --check [TEXT] [options]     Check text with Ollama (reads stdin when TEXT is omitted or -)
+  iris-gtk --lookup <word> [options]    Show definition, usage guide, and etymology for a word
   iris-gtk --list-models [options]      List installed Ollama models
   iris-gtk --smoke-test [options]       Check the Ollama connection and print a summary
   iris-gtk --version                    Print the version
@@ -36,7 +37,8 @@ Options:
   --mode <id>          fix, professional, friendly, concise, clearer, funny, or a custom tone id
   --model <name>       Ollama model (default: settings.json, then the first installed model)
   --ollama-url <url>   Ollama server (default: settings.json, then http://127.0.0.1:11434)
-  --json               Print machine-readable JSON for --check and --list-models
+  --explain            With --check, explain each change and changed word
+  --json               Print machine-readable JSON for --check, --lookup, and --list-models
 
 Environment:
   OLLAMA_HOST          Default Ollama server when settings.json has no URL
@@ -47,6 +49,8 @@ Environment:
 struct Args {
 	check: Option<String>,
 	check_set: bool,
+	explain: bool,
+	lookup: Option<String>,
 	list_models: bool,
 	smoke_test: bool,
 	version: bool,
@@ -61,6 +65,8 @@ fn parse_args() -> Result<Args, String> {
 	let mut args = Args {
 		check: None,
 		check_set: false,
+		explain: false,
+		lookup: None,
 		list_models: false,
 		smoke_test: false,
 		version: false,
@@ -80,6 +86,8 @@ fn parse_args() -> Result<Args, String> {
 					args.check = Some(iter.next().unwrap());
 				}
 			}
+			"--explain" => args.explain = true,
+			"--lookup" => args.lookup = Some(iter.next().ok_or("missing value for --lookup")?),
 			"--list-models" => args.list_models = true,
 			"--smoke-test" => args.smoke_test = true,
 			"--version" | "-V" => args.version = true,
@@ -122,7 +130,8 @@ fn resolve_client(settings: &Settings, args: &Args) -> Result<(OllamaClient, Vec
 }
 
 fn run_cli(args: Args) -> Result<ExitCode, String> {
-	if args.help || (!args.check_set && !args.list_models && !args.smoke_test && !args.version) {
+	if args.help || (!args.check_set && args.lookup.is_none() && !args.list_models && !args.smoke_test && !args.version)
+	{
 		if args.help {
 			print!("{USAGE}");
 			return Ok(ExitCode::SUCCESS);
@@ -132,6 +141,9 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 	if args.version {
 		println!("iris-gtk {}", env!("CARGO_PKG_VERSION"));
 		return Ok(ExitCode::SUCCESS);
+	}
+	if args.explain && !args.check_set {
+		return Err("--explain needs --check".into());
 	}
 	let settings = Settings::load();
 	let url = args.ollama_url.clone().unwrap_or_else(|| settings.ollama_url.clone());
@@ -192,6 +204,23 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 		}
 		return Ok(ExitCode::SUCCESS);
 	}
+	// --lookup
+	if let Some(word) = args.lookup.clone() {
+		let (client, _models) = resolve_client(&settings, &args)?;
+		let guide = checker::lookup_word(&client, &settings, &word, None, |_| {}).map_err(|error| error.to_string())?;
+		if args.json {
+			let value = serde_json::json!({
+				"ok": true,
+				"word": word,
+				"model": client.model,
+				"guide": guide,
+			});
+			println!("{}", serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
+		} else {
+			println!("{guide}");
+		}
+		return Ok(ExitCode::SUCCESS);
+	}
 	// --check
 	let text = read_check_text(&args)?;
 	let (client, _models) = resolve_client(&settings, &args)?;
@@ -202,6 +231,23 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 	}
 	let result =
 		checker::check_text(&client, &settings, &text, &mode, false, None, |_| {}).map_err(|e| e.to_string())?;
+	let explanation = if args.explain {
+		let changes = result.changes();
+		Some(
+			checker::explain_changes(
+				&client,
+				&settings,
+				&result.original,
+				&result.text,
+				&changes,
+				None,
+				|_| {},
+			)
+			.map_err(|e| e.to_string())?,
+		)
+	} else {
+		None
+	};
 	if args.json {
 		let segments: Vec<serde_json::Value> = result
 			.segments
@@ -217,7 +263,7 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 			fix_guard::VerdictKind::Minor => "minor",
 			fix_guard::VerdictKind::Heavy => "heavy",
 		});
-		let value = serde_json::json!({
+		let mut value = serde_json::json!({
 			"ok": true,
 			"mode": result.mode.id,
 			"model": result.model,
@@ -228,7 +274,12 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 			"latencyMs": result.latency_ms,
 			"segments": segments,
 		});
+		if let Some(explanation) = explanation {
+			value["explanation"] = serde_json::Value::String(explanation);
+		}
 		println!("{}", serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
+	} else if let Some(explanation) = explanation {
+		println!("{}\n\n{}", result.text, explanation);
 	} else {
 		println!("{}", result.text);
 	}
@@ -244,7 +295,8 @@ fn main() -> ExitCode {
 			return ExitCode::from(2);
 		}
 	};
-	let cli_requested = args.check_set || args.list_models || args.smoke_test || args.version || args.help;
+	let cli_requested =
+		args.check_set || args.lookup.is_some() || args.list_models || args.smoke_test || args.version || args.help;
 	if cli_requested {
 		match run_cli(args) {
 			Ok(code) => return code,

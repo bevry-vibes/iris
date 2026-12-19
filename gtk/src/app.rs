@@ -1,6 +1,6 @@
 //! GTK4 interface for Iris on Fedora Linux.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -654,6 +654,371 @@ fn open_settings(
 	window.present();
 }
 
+enum DialogEvent {
+	Partial(u64, String),
+	Done(u64, Result<String, String>),
+}
+
+fn dialog_settings_client(shared: &Rc<Shared>) -> Result<(OllamaClient, Settings), String> {
+	let state = shared.state.borrow();
+	let settings = state.settings.clone();
+	let model = settings.resolved_model(&model_names(&state.models)).unwrap_or_default();
+	if model.is_empty() {
+		return Err("No Ollama model is selected. Open Settings and choose a model.".into());
+	}
+	Ok((OllamaClient::new(&settings.ollama_url, &model), settings))
+}
+
+fn dialog_window(parent: &ApplicationWindow, title: &str, width: i32, height: i32) -> Window {
+	let window = Window::builder()
+		.title(title)
+		.transient_for(parent)
+		.default_width(width)
+		.default_height(height)
+		.build();
+	window.add_css_class("iris-settings");
+	let header = HeaderBar::new();
+	header.set_title_widget(Some(&Label::new(Some(title))));
+	window.set_titlebar(Some(&header));
+	window
+}
+
+fn dialog_label() -> Label {
+	let label = Label::new(None);
+	label.set_wrap(true);
+	label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+	label.set_xalign(0.0);
+	label.set_yalign(0.0);
+	label.set_selectable(true);
+	label.set_hexpand(true);
+	label.set_margin_top(12);
+	label.set_margin_bottom(12);
+	label.set_margin_start(14);
+	label.set_margin_end(14);
+	label
+}
+
+fn open_explain_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>) {
+	let Some(result) = shared.state.borrow().result.clone() else {
+		return;
+	};
+	if result.changed_words == 0 {
+		return;
+	}
+	let Ok((client, settings)) = dialog_settings_client(shared) else {
+		return;
+	};
+	let window = dialog_window(parent, "Explain changes", 680, 560);
+	let root = GtkBox::new(Orientation::Vertical, 10);
+	root.set_margin_top(14);
+	root.set_margin_bottom(14);
+	root.set_margin_start(16);
+	root.set_margin_end(16);
+	let status = Label::new(Some(&format!("Asking {}...", client.model)));
+	status.set_xalign(0.0);
+	status.add_css_class("muted");
+	status.set_wrap(true);
+	let header_row = GtkBox::new(Orientation::Horizontal, 8);
+	let spinner = Spinner::new();
+	let spinner_clone = spinner.clone();
+	header_row.append(&spinner);
+	header_row.append(&status);
+	root.append(&header_row);
+	let answer = dialog_label();
+	answer.set_text("Reading the changes...");
+	let scroll = ScrolledWindow::builder()
+		.min_content_height(300)
+		.vexpand(true)
+		.hscrollbar_policy(gtk::PolicyType::Never)
+		.child(&answer)
+		.build();
+	scroll.add_css_class("result-card");
+	root.append(&scroll);
+	let footer = GtkBox::new(Orientation::Horizontal, 8);
+	footer.set_halign(Align::End);
+	let close = Button::with_label("Close");
+	footer.append(&close);
+	root.append(&footer);
+	window.set_child(Some(&root));
+
+	let (tx, rx) = mpsc::channel::<DialogEvent>();
+	let rx = Rc::new(RefCell::new(rx));
+	let closed = Rc::new(Cell::new(false));
+	let cancel = Arc::new(AtomicBool::new(false));
+	{
+		let window = window.clone();
+		close.connect_clicked(move |_| window.close());
+	}
+	{
+		let closed = closed.clone();
+		let cancel = cancel.clone();
+		window.connect_close_request(move |_| {
+			closed.set(true);
+			cancel.store(true, Ordering::Relaxed);
+			glib::Propagation::Proceed
+		});
+	}
+	{
+		let tx_partial = tx.clone();
+		let tx_done = tx.clone();
+		let cancel = cancel.clone();
+		std::thread::spawn(move || {
+			let changes = result.changes();
+			let outcome = checker::explain_changes(
+				&client,
+				&settings,
+				&result.original,
+				&result.text,
+				&changes,
+				Some(cancel.as_ref()),
+				move |partial| {
+					let _ = tx_partial.send(DialogEvent::Partial(1, partial.to_string()));
+				},
+			)
+			.map_err(|error| error.to_string());
+			let _ = tx_done.send(DialogEvent::Done(1, outcome));
+		});
+	}
+	{
+		let answer = answer.clone();
+		let status = status.clone();
+		let closed = closed.clone();
+		glib::timeout_add_local(Duration::from_millis(40), move || {
+			if closed.get() {
+				return glib::ControlFlow::Break;
+			}
+			let Ok(receiver) = rx.try_borrow() else {
+				return glib::ControlFlow::Continue;
+			};
+			let mut done = false;
+			while let Ok(event) = receiver.try_recv() {
+				match event {
+					DialogEvent::Partial(_, text) => answer.set_markup(&escape_markup(&text)),
+					DialogEvent::Done(_, outcome) => {
+						done = true;
+						spinner_clone.stop();
+						spinner_clone.set_visible(false);
+						match outcome {
+							Ok(text) => {
+								answer.set_markup(&escape_markup(&text));
+								status.remove_css_class("error");
+								status.set_text("Explanation ready.");
+							}
+							Err(error) => {
+								answer.set_markup(&format!(
+									"<span foreground=\"#a8324a\">{}</span>",
+									escape_markup(&error)
+								));
+								status.add_css_class("error");
+								status.set_text(&error);
+							}
+						}
+					}
+				}
+			}
+			if done {
+				glib::ControlFlow::Break
+			} else {
+				glib::ControlFlow::Continue
+			}
+		});
+	}
+	window.present();
+}
+
+fn open_word_guide_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>, input: &TextView) {
+	let initial = {
+		let buffer = input.buffer();
+		if let Some((start, end)) = buffer.selection_bounds() {
+			let text = buffer.text(&start, &end, false).trim().to_string();
+			if text.is_empty() { None } else { Some(text) }
+		} else {
+			None
+		}
+	};
+	let window = dialog_window(parent, "Word guide", 680, 620);
+	let root = GtkBox::new(Orientation::Vertical, 10);
+	root.set_margin_top(14);
+	root.set_margin_bottom(14);
+	root.set_margin_start(16);
+	root.set_margin_end(16);
+	let search_row = GtkBox::new(Orientation::Horizontal, 8);
+	let entry = Entry::new();
+	entry.set_placeholder_text(Some("Word or phrase, for example: serendipity"));
+	entry.set_hexpand(true);
+	if let Some(word) = &initial {
+		entry.set_text(word);
+	}
+	let lookup_button = Button::with_label("Look up");
+	lookup_button.add_css_class("suggested-action");
+	search_row.append(&entry);
+	search_row.append(&lookup_button);
+	root.append(&search_row);
+	let status = Label::new(Some("Enter a word for its definition, usage guide, and etymology."));
+	status.set_xalign(0.0);
+	status.set_wrap(true);
+	status.add_css_class("muted");
+	root.append(&status);
+	let answer = dialog_label();
+	answer.set_text("The word guide will appear here.");
+	let spinner = Spinner::new();
+	spinner.set_visible(false);
+	let result_row = GtkBox::new(Orientation::Horizontal, 8);
+	result_row.append(&spinner);
+	let answer_scroll = ScrolledWindow::builder()
+		.min_content_height(340)
+		.vexpand(true)
+		.hscrollbar_policy(gtk::PolicyType::Never)
+		.child(&answer)
+		.build();
+	answer_scroll.add_css_class("result-card");
+	result_row.append(&answer_scroll);
+	root.append(&result_row);
+	let footer = GtkBox::new(Orientation::Horizontal, 8);
+	footer.set_halign(Align::End);
+	let close = Button::with_label("Close");
+	footer.append(&close);
+	root.append(&footer);
+	window.set_child(Some(&root));
+
+	let (tx, rx) = mpsc::channel::<DialogEvent>();
+	let rx = Rc::new(RefCell::new(rx));
+	let closed = Rc::new(Cell::new(false));
+	let current_gen = Rc::new(Cell::new(0u64));
+	let cancel: Rc<RefCell<Option<Arc<AtomicBool>>>> = Rc::new(RefCell::new(None));
+	{
+		let window = window.clone();
+		close.connect_clicked(move |_| window.close());
+	}
+	{
+		let closed = closed.clone();
+		let cancel = cancel.clone();
+		window.connect_close_request(move |_| {
+			closed.set(true);
+			if let Some(flag) = cancel.borrow_mut().take() {
+				flag.store(true, Ordering::Relaxed);
+			}
+			glib::Propagation::Proceed
+		});
+	}
+	{
+		let shared = shared.clone();
+		let entry = entry.clone();
+		let answer = answer.clone();
+		let status = status.clone();
+		let spinner = spinner.clone();
+		let lookup_button = lookup_button.clone();
+		let tx = tx.clone();
+		let current_gen = current_gen.clone();
+		let cancel = cancel.clone();
+		let trigger_entry = entry.clone();
+		let trigger_button = lookup_button.clone();
+		let trigger = move || {
+			let word = trigger_entry.text().trim().to_string();
+			if word.is_empty() {
+				set_status(&status, "Type a word or phrase to look up.", true);
+				return;
+			}
+			let (client, settings) = match dialog_settings_client(&shared) {
+				Ok(value) => value,
+				Err(error) => {
+					set_status(&status, &error, true);
+					return;
+				}
+			};
+			if let Some(flag) = cancel.borrow_mut().take() {
+				flag.store(true, Ordering::Relaxed);
+			}
+			let flag = Arc::new(AtomicBool::new(false));
+			*cancel.borrow_mut() = Some(flag.clone());
+			let generation = current_gen.get() + 1;
+			current_gen.set(generation);
+			spinner.start();
+			spinner.set_visible(true);
+			trigger_button.set_sensitive(false);
+			set_status(
+				&status,
+				&format!("Looking up \"{word}\" with {}...", client.model),
+				false,
+			);
+			answer.set_text("Looking it up...");
+			let tx_partial = tx.clone();
+			let tx_done = tx.clone();
+			std::thread::spawn(move || {
+				let outcome = checker::lookup_word(&client, &settings, &word, Some(flag.as_ref()), move |partial| {
+					let _ = tx_partial.send(DialogEvent::Partial(generation, partial.to_string()));
+				})
+				.map_err(|error| error.to_string());
+				let _ = tx_done.send(DialogEvent::Done(generation, outcome));
+			});
+		};
+		let trigger = Rc::new(trigger);
+		{
+			let trigger = trigger.clone();
+			lookup_button.connect_clicked(move |_| trigger());
+		}
+		{
+			let trigger = trigger.clone();
+			entry.connect_activate(move |_| trigger());
+		}
+		if initial.is_some() {
+			let lookup_button = lookup_button.clone();
+			glib::timeout_add_local_once(Duration::from_millis(120), move || {
+				lookup_button.emit_clicked();
+			});
+		}
+	}
+	{
+		let answer = answer.clone();
+		let status = status.clone();
+		let spinner = spinner.clone();
+		let lookup_button = lookup_button.clone();
+		let closed = closed.clone();
+		let current_gen = current_gen.clone();
+		glib::timeout_add_local(Duration::from_millis(40), move || {
+			if closed.get() {
+				return glib::ControlFlow::Break;
+			}
+			let Ok(receiver) = rx.try_borrow() else {
+				return glib::ControlFlow::Continue;
+			};
+			while let Ok(event) = receiver.try_recv() {
+				match event {
+					DialogEvent::Partial(generation, text) => {
+						if generation == current_gen.get() {
+							answer.set_markup(&escape_markup(&text));
+						}
+					}
+					DialogEvent::Done(generation, outcome) => {
+						if generation != current_gen.get() {
+							continue;
+						}
+						spinner.stop();
+						spinner.set_visible(false);
+						lookup_button.set_sensitive(true);
+						match outcome {
+							Ok(text) => {
+								answer.set_markup(&escape_markup(&text));
+								status.remove_css_class("error");
+								status.set_text("Word guide ready.");
+							}
+							Err(error) => {
+								answer.set_markup(&format!(
+									"<span foreground=\"#a8324a\">{}</span>",
+									escape_markup(&error)
+								));
+								set_status(&status, &error, true);
+							}
+						}
+					}
+				}
+			}
+			glib::ControlFlow::Continue
+		});
+	}
+	window.present();
+}
+
 pub fn build_ui(app: &Application) {
 	if let Some(settings) = gtk::Settings::default() {
 		settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Light);
@@ -775,16 +1140,22 @@ pub fn build_ui(app: &Application) {
 	result_title.add_css_class("section-title");
 	result_title.set_xalign(0.0);
 	result_title.set_hexpand(true);
+	let explain_button = Button::with_label("Explain");
+	explain_button.add_css_class("flat");
+	let guide_button = Button::with_label("Word guide");
+	guide_button.add_css_class("flat");
 	let retry_button = Button::with_label("Try again");
 	retry_button.add_css_class("flat");
 	retry_button.set_sensitive(false);
-	let copy_button = Button::with_label("Copy result");
+	let copy_button = Button::with_label("Copy");
 	copy_button.add_css_class("flat");
 	copy_button.set_sensitive(false);
-	let use_button = Button::with_label("Use result");
+	let use_button = Button::with_label("Use");
 	use_button.add_css_class("flat");
 	use_button.set_sensitive(false);
 	result_header.append(&result_title);
+	result_header.append(&explain_button);
+	result_header.append(&guide_button);
 	result_header.append(&retry_button);
 	result_header.append(&copy_button);
 	result_header.append(&use_button);
@@ -976,6 +1347,38 @@ pub fn build_ui(app: &Application) {
 			copy_button.set_sensitive(false);
 			use_button.set_sensitive(false);
 			retry_button.set_sensitive(false);
+		});
+	}
+	// Explain changes.
+	{
+		let parent = window.clone();
+		let shared = shared.clone();
+		let status_label = status_label.clone();
+		explain_button.connect_clicked(move |_| {
+			let has_changes = shared
+				.state
+				.borrow()
+				.result
+				.as_ref()
+				.is_some_and(|result| result.changed_words > 0);
+			if !has_changes {
+				set_status(
+					&status_label,
+					"Run a check first. There are no changes to explain.",
+					true,
+				);
+				return;
+			}
+			open_explain_dialog(&parent, &shared);
+		});
+	}
+	// Word guide.
+	{
+		let parent = window.clone();
+		let shared = shared.clone();
+		let input = input.clone();
+		guide_button.connect_clicked(move |_| {
+			open_word_guide_dialog(&parent, &shared, &input);
 		});
 	}
 	// Settings.

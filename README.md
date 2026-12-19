@@ -141,12 +141,16 @@ iris-gtk
 
 Use the window to paste text, pick **Fix** or a tone, and press **Fix and rewrite** (`Ctrl+Enter`). Open **Settings** to choose the Ollama model, server URL, protected words, style rules, and custom tones. Settings live in `~/.config/bevry-iris-gtk/settings.json`.
 
+Use **Explain** for the reason behind each change, and **Word guide** for definitions, usage guides, and etymology.
+
 The binary also runs without a display:
 
 ```bash
 iris-gtk --smoke-test
 iris-gtk --list-models
 iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
+iris-gtk --check "hey team, i has a error in the deploy script" --mode fix --explain
+iris-gtk --lookup serendipity
 iris-gtk --check "hey, can u look at the deploy" --mode professional --json
 ```
 
