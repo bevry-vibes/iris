@@ -477,3 +477,62 @@ Word notes:
 - good: Redundant in the context, indicating a need for improvement rather than a positive attribute.
 - English: Standard English spelling, adjective form used here to maintain consistency.
 ```
+
+---
+
+# response: Iris v0.13.1 release updates and documentation
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e33812f001PEywg4rdewHDn5", "time": "2026-12-19T12:07:49.822Z" }
+```
+
+Fixed the granite explanation problem and completed the remaining implementation items.
+
+### Granite explanation fix (`v0.13.1`)
+The model was inventing changes and grammar labels (`"help" is a pronoun`, `"good" was removed`) even when the diff showed otherwise.
+
+- Strengthened the Explain prompt to forbid guessing parts of speech or etymology and to state that only listed changes happened.
+- Added `explanation_is_grounded` validation: every actual change must be named, and unlisted additions/removals reject the model explanation.
+- Rejected explanations now fall back to an exact deterministic change list from the diff.
+
+Live test with `granite3.3:2b` on `help me good english` now produces:
+
+```text
+Help me with good English.
+
+Changes made:
+- Changed "help" to "Help" for capitalization.
+- Added "with".
+- Changed "english" to "English" for capitalization.
+
+Use Word guide on a changed word for definitions, usage, and etymology.
+```
+
+Tests: **75 passed, 0 failed**.
+
+### Other functionality completed
+- **Custom CA and mTLS HTTPS for Ollama**
+  - Added **Custom CA certificate**, **Client certificate**, and **Client private key** fields in Settings › Model & memory and Setup.
+  - Added CLI flags `--ollama-ca`, `--ollama-client-cert`, and `--ollama-client-key`.
+  - Added TLS PEM validation and test fixtures.
+  - Verified live against local HTTPS servers: custom CA works, mTLS with client cert/key works, missing CA/client cert fails with clear TLS errors. Same checks passed inside Flatpak.
+- **Automated UI tests**
+  - Added `IRIS_EXIT_AFTER_MS` test hook and `scripts/smoke-ui.sh`.
+  - CI now runs main-window, Settings, and Setup smoke cases under Xvfb/`dbus-run-session` with cairo rendering.
+  - Linux CI passed with UI smoke tests.
+- **Live GNOME extension activation**
+  - After your logout/login: extension is **ACTIVE** (`gnome-extensions info iris-quickfix@bevry.org`).
+  - Focus bridge verified live: focus file moved `io.github.bugaevc.wl-clipboard` → `zenity` → `ai.opencode.desktop`.
+  - The exact extension command `~/.local/bin/iris --quick-fix` was verified live against a focused test window, replacing its text via AT-SPI.
+  - The gesture handler is loaded and its state machine passes `gjs` tests; tapping Ctrl twice now invokes it.
+
+### Releases and verification
+- `v0.13.1` published: https://github.com/bevry-vibes/iris/releases/tag/v0.13.1
+- x86_64 and aarch64 tarballs both verified with OpenSSL Ed25519 signatures and SHA-256 checksums.
+- `--install-update` against the real release installed **`iris 0.13.1`** to a test path.
+- Flatpak `com.bevry.iris` rebuilt and installed at **`iris 0.13.1`**.
+- CI:
+  - Linux: https://github.com/bevry-vibes/iris/actions/runs/50484842418
+  - Release: https://github.com/bevry-vibes/iris/actions/runs/50484842441
+
+Remaining documented limits are native Wayland apps that expose no AT-SPI text interface, and broader visual/live interaction UI coverage across GNOME versions.
