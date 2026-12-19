@@ -71,14 +71,16 @@ fn focus_bridge_path() -> Option<std::path::PathBuf> {
 }
 
 /// Reads the focused app id written by the Iris Quick Fix GNOME Shell extension.
-fn extension_focus_app() -> Option<String> {
+/// `Some(None)` means the extension is active and no other app is focused; the file's presence
+/// is authoritative for native Wayland focus.
+fn extension_focus_state() -> Option<Option<String>> {
 	let path = focus_bridge_path()?;
 	let raw = std::fs::read_to_string(path).ok()?;
 	let app = raw.trim();
 	if app.is_empty() || app.to_lowercase().contains("iris-gtk") || app.eq_ignore_ascii_case("iris") {
-		return None;
+		return Some(None);
 	}
-	Some(app.to_string())
+	Some(Some(app.to_string()))
 }
 
 fn x11_active_app_id() -> Option<String> {
@@ -121,8 +123,8 @@ fn x11_active_app_id() -> Option<String> {
 /// Returns the focused application's app id or window class. Prefers the GNOME Shell extension
 /// bridge (works for native Wayland and XWayland), then the X11 active window, then AT-SPI.
 pub fn active_app_id() -> Option<String> {
-	if let Some(app) = extension_focus_app() {
-		return Some(app);
+	if let Some(app) = extension_focus_state() {
+		return app;
 	}
 	if let Some(app) = x11_active_app_id() {
 		return Some(app);

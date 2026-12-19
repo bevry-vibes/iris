@@ -174,13 +174,7 @@ export default class IrisQuickFixExtension extends Extension {
             appId = '';
         try {
             GLib.mkdir_with_parents(focusDirectory(), 0o700);
-            const path = focusPath();
-            if (!appId) {
-                if (GLib.file_test(path, GLib.FileTest.EXISTS))
-                    GLib.remove(path);
-                return;
-            }
-            GLib.file_set_contents(path, appId);
+            GLib.file_set_contents(focusPath(), appId);
         } catch (error) {
             logError(error, 'Iris focus bridge');
         }
