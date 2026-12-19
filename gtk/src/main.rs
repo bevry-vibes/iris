@@ -1,0 +1,264 @@
+//! Iris for Fedora Linux: GTK4 interface and Ollama backend.
+//!
+//! GUI: run `iris-gtk` with no arguments.
+//! Headless: `--check`, `--list-models`, `--smoke-test`, `--version`, `--help`.
+
+mod app;
+mod checker;
+mod diff;
+mod fix_guard;
+mod ollama;
+mod prompts;
+mod protector;
+mod settings;
+
+use std::io::Read;
+use std::process::ExitCode;
+
+use gtk::gio::prelude::{ApplicationExt, ApplicationExtManual};
+use ollama::OllamaClient;
+use prompts::Mode;
+use settings::Settings;
+
+const USAGE: &str = "\
+Iris GTK for Fedora Linux
+
+Usage:
+  iris-gtk                              Open the GTK window
+  iris-gtk --check [TEXT] [options]     Check text with Ollama (reads stdin when TEXT is omitted or -)
+  iris-gtk --list-models [options]      List installed Ollama models
+  iris-gtk --smoke-test [options]       Check the Ollama connection and print a summary
+  iris-gtk --version                    Print the version
+  iris-gtk --help                       Print this help
+
+Options:
+  --mode <id>          fix, professional, friendly, concise, clearer, funny, or a custom tone id
+  --model <name>       Ollama model (default: settings.json, then the first installed model)
+  --ollama-url <url>   Ollama server (default: settings.json, then http://127.0.0.1:11434)
+  --json               Print machine-readable JSON for --check and --list-models
+
+Environment:
+  OLLAMA_HOST          Default Ollama server when settings.json has no URL
+  IRIS_OLLAMA_MODEL    Default model when settings.json has no model
+  IRIS_GTK_HOME        Directory that holds settings.json (tests)
+";
+
+struct Args {
+	check: Option<String>,
+	check_set: bool,
+	list_models: bool,
+	smoke_test: bool,
+	version: bool,
+	help: bool,
+	mode: Option<String>,
+	model: Option<String>,
+	ollama_url: Option<String>,
+	json: bool,
+}
+
+fn parse_args() -> Result<Args, String> {
+	let mut args = Args {
+		check: None,
+		check_set: false,
+		list_models: false,
+		smoke_test: false,
+		version: false,
+		help: false,
+		mode: None,
+		model: None,
+		ollama_url: None,
+		json: false,
+	};
+	let mut raw = std::env::args().skip(1);
+	let mut iter = raw.by_ref().peekable();
+	while let Some(arg) = iter.next() {
+		match arg.as_str() {
+			"--check" => {
+				args.check_set = true;
+				if iter.peek().is_some_and(|next| !next.starts_with("--")) {
+					args.check = Some(iter.next().unwrap());
+				}
+			}
+			"--list-models" => args.list_models = true,
+			"--smoke-test" => args.smoke_test = true,
+			"--version" | "-V" => args.version = true,
+			"--help" | "-h" => args.help = true,
+			"--json" => args.json = true,
+			"--mode" => args.mode = Some(iter.next().ok_or("missing value for --mode")?),
+			"--model" => args.model = Some(iter.next().ok_or("missing value for --model")?),
+			"--ollama-url" => args.ollama_url = Some(iter.next().ok_or("missing value for --ollama-url")?),
+			other if other.starts_with("--") => return Err(format!("unknown option: {other}")),
+			other if args.check_set && args.check.is_none() => args.check = Some(other.to_string()),
+			other => return Err(format!("unexpected argument: {other}")),
+		}
+	}
+	Ok(args)
+}
+
+fn read_stdin() -> Result<String, String> {
+	let mut text = String::new();
+	std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
+	Ok(text)
+}
+
+fn read_check_text(args: &Args) -> Result<String, String> {
+	match &args.check {
+		Some(text) if text != "-" => Ok(text.clone()),
+		_ => read_stdin(),
+	}
+}
+
+fn resolve_client(settings: &Settings, args: &Args) -> Result<(OllamaClient, Vec<ollama::OllamaModel>), String> {
+	let url = args.ollama_url.clone().unwrap_or_else(|| settings.ollama_url.clone());
+	let client = OllamaClient::new(&url, "");
+	let models = client.list_models().map_err(|e| e.to_string())?;
+	let model = args
+		.model
+		.clone()
+		.or_else(|| settings.resolved_model(&models.iter().map(|m| m.name.clone()).collect::<Vec<_>>()))
+		.ok_or_else(|| "No Ollama models are installed. Run: ollama pull qwen3:1.7b".to_string())?;
+	Ok((OllamaClient::new(&url, &model), models))
+}
+
+fn run_cli(args: Args) -> Result<ExitCode, String> {
+	if args.help || (!args.check_set && !args.list_models && !args.smoke_test && !args.version) {
+		if args.help {
+			print!("{USAGE}");
+			return Ok(ExitCode::SUCCESS);
+		}
+		return Err("not a cli command".into());
+	}
+	if args.version {
+		println!("iris-gtk {}", env!("CARGO_PKG_VERSION"));
+		return Ok(ExitCode::SUCCESS);
+	}
+	let settings = Settings::load();
+	let url = args.ollama_url.clone().unwrap_or_else(|| settings.ollama_url.clone());
+	if args.list_models {
+		let client = OllamaClient::new(&url, "");
+		let models = client.list_models().map_err(|e| e.to_string())?;
+		if args.json {
+			let items: Vec<serde_json::Value> = models
+				.iter()
+				.map(|m| {
+					serde_json::json!({
+						"name": m.name,
+						"size": m.size,
+						"family": m.family,
+						"parameterSize": m.parameter_size,
+					})
+				})
+				.collect();
+			println!("{}", serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?);
+		} else {
+			for model in models {
+				if model.parameter_size.is_empty() && model.family.is_empty() {
+					println!("{}", model.name);
+				} else {
+					println!("{}\t{}\t{}", model.name, model.parameter_size, model.family);
+				}
+			}
+		}
+		return Ok(ExitCode::SUCCESS);
+	}
+	if args.smoke_test {
+		let client = OllamaClient::new(&url, "");
+		let version = client.version().map_err(|e| e.to_string())?;
+		let models = client.list_models().map_err(|e| e.to_string())?;
+		let selected = args
+			.model
+			.clone()
+			.or_else(|| settings.resolved_model(&models.iter().map(|m| m.name.clone()).collect::<Vec<_>>()));
+		if args.json {
+			let value = serde_json::json!({
+				"ok": true,
+				"ollamaUrl": client.base_url,
+				"ollamaVersion": version,
+				"models": models.iter().map(|m| &m.name).collect::<Vec<_>>(),
+				"selectedModel": selected,
+			});
+			println!("{}", serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
+		} else {
+			println!("Ollama {} at {}: {} models", version, client.base_url, models.len());
+			for model in &models {
+				println!("  {}", model.label());
+			}
+			if let Some(model) = selected {
+				println!("selected: {model}");
+			} else {
+				println!("selected: none (run: ollama pull qwen3:1.7b)");
+			}
+		}
+		return Ok(ExitCode::SUCCESS);
+	}
+	// --check
+	let text = read_check_text(&args)?;
+	let (client, _models) = resolve_client(&settings, &args)?;
+	let mode_id = args.mode.clone().unwrap_or_else(|| "fix".into());
+	let mode: Mode = prompts::mode_by_id(&settings.custom_tones, &mode_id);
+	if mode.id != mode_id {
+		return Err(format!("unknown mode: {mode_id}"));
+	}
+	let result =
+		checker::check_text(&client, &settings, &text, &mode, false, None, |_| {}).map_err(|e| e.to_string())?;
+	if args.json {
+		let segments: Vec<serde_json::Value> = result
+			.segments
+			.iter()
+			.map(|seg| match seg {
+				diff::Seg::Same(s) => serde_json::json!({"kind": "same", "text": s}),
+				diff::Seg::Removed(s) => serde_json::json!({"kind": "removed", "text": s}),
+				diff::Seg::Added(s) => serde_json::json!({"kind": "added", "text": s}),
+			})
+			.collect();
+		let verdict = result.verdict.map(|v| match v {
+			fix_guard::VerdictKind::Unchanged => "unchanged",
+			fix_guard::VerdictKind::Minor => "minor",
+			fix_guard::VerdictKind::Heavy => "heavy",
+		});
+		let value = serde_json::json!({
+			"ok": true,
+			"mode": result.mode.id,
+			"model": result.model,
+			"original": result.original,
+			"text": result.text,
+			"changedWords": result.changed_words,
+			"verdict": verdict,
+			"latencyMs": result.latency_ms,
+			"segments": segments,
+		});
+		println!("{}", serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
+	} else {
+		println!("{}", result.text);
+	}
+	Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+	gtk::glib::set_application_name("Iris");
+	let args = match parse_args() {
+		Ok(args) => args,
+		Err(error) => {
+			eprintln!("iris-gtk: {error}\n\n{USAGE}");
+			return ExitCode::from(2);
+		}
+	};
+	let cli_requested = args.check_set || args.list_models || args.smoke_test || args.version || args.help;
+	if cli_requested {
+		match run_cli(args) {
+			Ok(code) => return code,
+			Err(error) => {
+				eprintln!("iris-gtk: {error}");
+				return ExitCode::from(1);
+			}
+		}
+	}
+	if std::env::var("IRIS_GTK_HEADLESS").is_ok() {
+		eprintln!("iris-gtk: no display requested");
+		return ExitCode::from(1);
+	}
+	let application = gtk::Application::builder().application_id("com.bevry.iris-gtk").build();
+	application.connect_activate(|app| app::build_ui(app));
+	let _ = application.run();
+	ExitCode::SUCCESS
+}

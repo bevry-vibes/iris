@@ -1,0 +1,127 @@
+window.iris-window,
+window.iris-settings,
+.iris-root {
+	background-color: #f6efe1;
+	color: #221d19;
+}
+
+headerbar {
+	background: #f6efe1;
+	box-shadow: none;
+	border-bottom: 1px solid #e4d7c5;
+	min-height: 46px;
+}
+
+.header-title {
+	font-weight: 800;
+	font-size: 17px;
+	color: #221d19;
+}
+
+.model-label {
+	color: #6b5f55;
+	font-size: 12px;
+	margin-left: 10px;
+}
+
+.headline {
+	font-size: 23px;
+	font-weight: 800;
+	color: #221d19;
+}
+
+.tagline {
+	color: #6b5f55;
+	margin-bottom: 4px;
+}
+
+.section-title {
+	font-weight: 700;
+	color: #221d19;
+	font-size: 15px;
+}
+
+.field-label {
+	color: #6b5f55;
+	font-size: 12px;
+}
+
+.mode-button {
+	background: #fffaf0;
+	border: 1px solid #d9cbb8;
+	border-radius: 8px;
+	padding: 5px 11px;
+	color: #3a3028;
+	box-shadow: none;
+	min-height: 28px;
+}
+
+.mode-button:hover {
+	background: #fff2e4;
+}
+
+.mode-button:checked {
+	background: #f3a8c0;
+	border-color: #d7446e;
+	color: #221d19;
+	font-weight: 700;
+}
+
+.field-box,
+.result-card {
+	background: #fffaf0;
+	border: 1px solid #d9cbb8;
+	border-radius: 10px;
+}
+
+textview,
+textview text {
+	background: transparent;
+	color: #221d19;
+	font-size: 14px;
+}
+
+.result-card label {
+	font-size: 15px;
+	color: #221d19;
+}
+
+.check-button {
+	background: #d7446e;
+	color: #ffffff;
+	border-radius: 9px;
+	padding: 8px 18px;
+	font-weight: 700;
+	box-shadow: none;
+}
+
+.check-button:hover {
+	background: #c13560;
+}
+
+.check-button:disabled {
+	background: #d9b9c4;
+	color: #fffaf0;
+}
+
+button.flat {
+	background: transparent;
+	box-shadow: none;
+}
+
+button {
+	border-radius: 8px;
+}
+
+.status-label {
+	min-height: 20px;
+	font-size: 13px;
+}
+
+.muted {
+	color: #6b5f55;
+}
+
+.error {
+	color: #a8324a;
+}
