@@ -392,3 +392,88 @@ Remaining documented gaps are now: native Wayland apps with no AT-SPI text inter
 ```
 
 stop calling it `iris-gtk` everywhere, just call it `iris` - I already toled you earlier it shouldn't be Iris (GTK) just Iris !!!
+
+---
+
+# response: Updating iris app to aarch64
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e085e89001mGL5hEOjF56Lug", "time": "2026-12-19T11:20:42.903Z" }
+```
+
+Renamed the app everywhere to **`iris`** and completed Flatpak packaging plus the aarch64 release build.
+
+### Renaming
+- Binary, package, CLI, messages, usage, version output: **`iris`**
+- Desktop entry/icon/app ID: **`com.bevry.iris`**
+- Flatpak app ID: **`com.bevry.iris`**
+- Config/runtime paths: `~/.config/bevry-iris`, `$XDG_RUNTIME_DIR/bevry-iris`
+- Environment hooks: `IRIS_HOME`, `IRIS_BACKEND`, `IRIS_PREFILL`, `IRIS_AUTOCHECK`, `IRIS_OPEN_SETTINGS`, `IRIS_OPEN_SETUP`, `IRIS_SKIP_SETUP`, `IRIS_NO_TRAY`
+- GNOME shortcuts/extension commands: `iris --open`, `iris --quick-fix`, `~/.local/bin/iris`
+- Release assets: `iris-linux-x86_64.tar.gz`, `iris-linux-aarch64.tar.gz` with `.sha256` and `.sig`
+- Docs/screenshots/scripts moved to `docs/linux.md`, `docs/images/linux*.png`, `scripts/build-linux.sh`, `scripts/install-linux.sh`, `.github/workflows/linux.yml`
+- Live installation replaced: `~/.local/bin/iris`, `com.bevry.iris.desktop`, `com.bevry.iris.png`; old launcher files and old Flatpak removed. `command -v` confirms the old command is gone.
+- Repository check outside historical plan logs: **0 occurrences** of the old naming.
+
+### Flatpak and aarch64
+- Added `com.bevry.iris.yml`, `com.bevry.iris.metainfo.xml`, `flatpak/cargo-sources.json`, and `flatpak/README.md`.
+- Flatpak build verified with `flatpak-builder`; installed as `com.bevry.iris`:
+  - `flatpak run --command=iris com.bevry.iris --version` → `iris 0.12.0`
+  - `--check-update` succeeds
+  - `--install-update` and `--install-shortcuts` explain host/Flatpak management instead of writing sandbox-local files
+  - Direct AT-SPI Quick Fix verified inside Flatpak; Clipboard Quick Fix via `flatpak-spawn --host` verified to exit cleanly and update the host clipboard
+- Release `v0.12.0` built both architectures on GitHub’s x86_64 and arm64 runners:
+  - https://github.com/bevry-vibes/iris/releases/tag/v0.12.0
+  - Both `.sig` files verified with OpenSSL and both `.sha256` files passed `sha256sum -c`.
+  - `file` confirmed the aarch64 asset contains an ARM aarch64 ELF binary.
+  - Self-update against the real `v0.12.0` release downloaded, verified, and installed `iris 0.12.0` into a test path.
+
+### Tests and CI
+- `cargo test --locked`: **70 passed, 0 failed**
+- `gjs -m gtk/gnome-extension/gesture.test.mjs`: passed
+- AppStream and desktop validation: passed
+- Linux CI: https://github.com/bevry-vibes/iris/actions/runs/50480315861
+- Release CI (x86_64 + aarch64): https://github.com/bevry-vibes/iris/actions/runs/50480315862
+- Main is at `134dac9`; latest code release commit is `fdf034d`.
+
+### Manual step needed
+The GNOME extension files and shortcut command were updated to the new `iris` paths and the extension remains queued in `org.gnome.shell enabled-extensions`. Please **log out and back in once** to activate the extension, then tap Ctrl twice to live-test the tap-twice trigger and focused-app bridge. This is the one remaining step that requires you.
+
+Remaining documented open items: native Wayland apps without an AT-SPI text interface, private/self-signed CA or client-certificate HTTPS Ollama endpoints, and broader automated UI/live GNOME-version testing.
+
+---
+
+# prompt: Logging out and logging back in
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e1515c9001SHE65WSXZeHMJJ", "time": "2026-12-19T11:35:43.890Z" }
+```
+
+I've logged out and back in
+
+---
+
+# prompt: Capitalization rules for English words
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e24b89c001kciJR6gIcBRUW3", "time": "2026-12-19T11:57:48.447Z" }
+```
+
+granite is not good at all, it had
+input: help me good english
+output: Help me with good English
+
+and its explain was that Help is a pronoun, what?!?!?!
+
+```
+1. "help" was changed to "Help". This is a capitalization rule. The pronoun "help" is typically lowercase when used as a subject of a sentence. However, when it's followed by a noun (in this case, "English"), it's capitalized to maintain subject-verb agreement and to indicate it's a proper noun (referring to the language).
+
+2. "good" was removed as it's redundant in the context. The phrase "good English" implies a desire for improvement in English, which is already clear from "Help with English".
+
+3. "english" was changed to "English". This is a standard English spelling convention. The word "English" is an adjective, while "english" is a noun (referring to the language). The adjective form is used here to maintain consistency and clarity.
+
+Word notes:
+- help: Subject pronoun, typically lowercase as a subject, but capitalized when it's part of a proper noun (in this case, "English").
+- good: Redundant in the context, indicating a need for improvement rather than a positive attribute.
+- English: Standard English spelling, adjective form used here to maintain consistency.
+```

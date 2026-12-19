@@ -38,5 +38,7 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 - Local Python TLS servers verified custom CA HTTPS and mTLS: `--list-models` with CA+client cert/key returned `fake-tls-model`, while missing CA or client cert failed with clear errors; the same mTLS/CA checks passed inside the Flatpak build.
 - `scripts/smoke-ui.sh` passed under Xvfb for main, Settings, and Setup with isolated `IRIS_HOME` and no GTK warnings or panics.
 - Live granite CLI on `help me good english --explain` shows the exact diff change list (help -> Help capitalization, added with, english -> English capitalization) instead of the model's invented pronoun/removal explanation; 75 unit tests pass.
+- Releases `v0.13.0` and `v0.13.1` published signed x86_64 and aarch64 tarballs; both signatures/checksums verified, `--install-update` installed `iris 0.13.1` into a test path, and Flatpak `com.bevry.iris` reports `iris 0.13.1`.
+- Linux CI for `ebcea67` passed with Xvfb UI smoke cases for main, Settings, and Setup; release CI for `28f4f66` passed.
 - Flatpak 0.12.0 rebuilt and installed as `com.bevry.iris`; `flatpak run --command=iris com.bevry.iris --version` reports `iris 0.12.0`, `--check-update` succeeds, and `--install-update`/`--install-shortcuts` explain host management.
 - Release workflow and Linux CI runs for `fdf034d` passed; the local launcher, icon, desktop entry, GNOME shortcut command, and autostart naming use `iris`/`com.bevry.iris`.
