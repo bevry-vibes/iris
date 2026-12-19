@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Iris (GTK)
+GenericName=Grammar and tone checker
+Comment=Fix grammar and change tone with local Ollama
+Exec=iris-gtk
+Icon=com.bevry.iris-gtk
+Terminal=false
+Categories=Utility;TextTools;
+Keywords=grammar;spelling;tone;ollama;iris;linux;fedora;
+StartupNotify=true
+StartupWMClass=iris-gtk
