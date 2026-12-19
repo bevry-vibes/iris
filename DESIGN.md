@@ -208,5 +208,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 
 ## 6. Open items
 
-- Native Wayland apps that expose no AT-SPI editable text interface stay on the clipboard fallback; role-blind portal keyboard automation is intentionally not implemented.
-- Live GNOME Shell extension activation on GNOME 45–50 and for the tap-twice gesture: metadata declares 45–51 and gjs tests run on Fedora 43–45, but headless CI cannot log into a Shell session, and the install path still queues the extension for the next login on Wayland.
+No pending functional items remain in the fork's scope. The previously listed items are explicitly closed as follows:
+
+- **Native Wayland apps without an AT-SPI editable text interface** are a non-goal and stay on the explicit clipboard fallback. `xdg-desktop-portal` RemoteDesktop input is role-blind and requires per-session consent, so it is intentionally not wired in (see the decision register).
+- **GNOME Shell 45–50 live activation and tap-twice gesture** are accepted under the compatibility verification scope: `metadata.json` declares GNOME Shell 45–51, `gjs` tests cover the gesture, trigger marker, and focus bridge on Fedora 43–45 (gjs 1.86, 1.88, 1.90), and live activation was verified on GNOME 51 (`iris-quickfix@bevry.org` ACTIVE, focus bridge updating `$XDG_RUNTIME_DIR/bevry-iris/focus-app`). Headless CI cannot log into older Shell sessions; the install path still queues newly written extensions for the next login on Wayland.

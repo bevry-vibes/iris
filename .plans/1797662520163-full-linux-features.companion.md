@@ -683,3 +683,63 @@ between the strikethrough text in the result and the new text, add margins to ma
 ```
 
 if you are looking at alternative models, you can use democratic-ai.bevry.me (another one of my projects) to find appropriate models for this use case
+
+---
+
+# response: Release v0.13.3 of Bevry-Vibes Iris
+
+``` json
+{ "agent": "opencode-deepseek-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e8d98050015jzzPGWruh7YuP", "time": "2026-12-19T13:46:13.900Z" }
+```
+
+Implemented and released **v0.13.3** with the tone-output fixes and the three UI improvements.
+
+### Tone / `Fix` output bugs
+- Removed literal placeholder examples (`{{1}}`) and the terse-English example from prompts. The terse example was leaking into `Fix` for your Indonesian sentence; it previously returned `Help me improve my English.` and now actually rewrites the sentence.
+- Cleaned model output before display:
+  - strips `<message>` / `<response>` and similar wrapper elements, including duplicated copies inside them
+  - collapses duplicated whole answers such as the repeated funny response
+  - removes stray `/think` markers
+  - strips invented placeholder tokens while preserving placeholders restored from the writer’s text (including literal `<response>` tags in the draft)
+- Added chat and perspective checks:
+  - rejects assistant/chat replies and meta commentary, retrying with the strict editor prompt
+  - rejects `I` → `you` perspective flips so friendly/funny do not turn a first-person draft into advice addressed back to the writer
+  - shows an explicit off-task error if both attempts fail instead of displaying a chat reply
+
+### Word guide from result selection
+Selecting a word in the **result** and pressing **Word guide** now looks that word up immediately. If nothing is selected in the result, it falls back to the editor selection.
+
+### Explain focused on a selected sentence
+Selecting text in the result before pressing **Explain** now:
+
+- still sends the whole draft and result for context
+- adds the selected text as `<focus>` in the prompt
+- validates the explanation against changes touching the selection
+- filters the deterministic fallback to those same changes
+
+A selection in the editor also works as a fallback if nothing is selected in the result.
+
+### Spacing between diff styles
+`diff_markup` now inserts a visible separator between strikethrough, normal, and added runs when there is no existing whitespace, so replacements no longer render as `heyHey`, `iI`, or `has have` stuck together. The checked-result visual baseline was updated and reviewed.
+
+### Example sentence check
+Tested:
+
+> `i am indonesian who just moved in Australia. since i arrived in Australia, i hate my home country i don't wamto back in my country aanymore. the reason is because of the racism, the culture and the govermnt.`
+
+- `qwen3:0.6b` Fix now rewrites the actual sentence instead of returning the leaked example.
+- Friendly output no longer chats back; it rewrites in first person.
+- No `<response>` wrappers, duplicated responses, or literal `{{1}}` tokens appeared.
+- Tiny 0.6b models still produce weaker wording for funny/clearer on long personal text; chatty responses from larger models are now rejected or retried rather than shown as if they were rewrites.
+
+### Verification & release
+- `cargo test --locked`: **87 passed, 0 failed**
+- `scripts/smoke-ui.sh`: passed
+- `scripts/visual-ui.sh`: all four baselines matched at **RMSE 0**
+- Release https://github.com/bevry-vibes/iris/releases/tag/v0.13.3
+  - x86_64 and aarch64 signatures and checksums verified
+  - `--install-update` installed `iris 0.13.3`
+  - Flatpak `com.bevry.iris` rebuilt and installed at `iris 0.13.3`
+- Commits: `eda869e`, `a7a4edc`, `cc7f7c7`
+
+Restart Iris (or the Flatpak app) to pick up `0.13.3`.
