@@ -14,11 +14,13 @@ It uses Ollama as the local model backend and keeps the upstream macOS and Windo
 - Fedora Linux with GTK 4.20 or newer development packages (Fedora 45 ships GTK 4.24).
 - Rust from [rustup.rs](https://rustup.rs). The repository `rust-toolchain.toml` pins Rust 1.100.0.
 - A running Ollama server and at least one installed model.
+- For direct focused-app Quick Fix and Wayland app detection: accessibility enabled. Setup and Settings › Shortcuts have an **Enable accessibility** button.
+- For the default tap-twice Ctrl Quick Fix trigger and native Wayland app detection: GNOME Shell 45 through 51 with the **Iris Quick Fix** extension installed by **Install GNOME shortcuts**.
 
 ## Install dependencies on Fedora
 
 ```bash
-sudo dnf install gtk4-devel pkgconf-pkg-config gcc
+sudo dnf install gtk4-devel pkgconf-pkg-config gcc curl tar gzip
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 ```
 
@@ -33,6 +35,11 @@ ollama pull granite3.3:2b
 The app reads the installed model list from Ollama.
 Open **Settings** to select the model, change the server URL, or refresh the list.
 
+Optional desktop tools:
+
+- `wl-clipboard` on Wayland or `xsel` / `xclip` on X11 for the clipboard Quick Fix fallback.
+- `libnotify` (`notify-send`) for desktop notifications.
+
 ## Build and run
 
 ```bash
@@ -45,6 +52,8 @@ iris-gtk
 `scripts/build-linux-gtk.sh` builds the release binary, stages it in `dist/iris-gtk-linux-<arch>/`, and writes `dist/iris-gtk-linux-<arch>.tar.gz` with a `.sha256` file.
 `scripts/install-linux-gtk.sh` installs the binary to `~/.local/bin/iris-gtk`, the desktop entry to `~/.local/share/applications/com.bevry.iris-gtk.desktop`, and the icon to the hicolor icon theme.
 Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
+
+The `release` GitHub Actions workflow builds the same Linux tarball and SHA-256 checksum for tags matching `v*` and attaches them to the GitHub release.
 
 ## Use the window
 
@@ -62,7 +71,7 @@ Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
 The **Menu** button in the title bar has the actions from the upstream menu-bar slip:
 
 - **Check text** starts a check.
-- **Quick Fix** reads the clipboard, fixes it, and puts the result back on the clipboard.
+- **Quick Fix** reads the selected text or the whole focused text box through AT-SPI accessibility when it is enabled, fixes it, and replaces it in place. If the focused app does not expose an accessible text box, it falls back to the clipboard.
 - **Free model memory** unloads the Ollama model.
 - **Setup...** opens the first-run wizard again.
 - **Settings** opens the settings pages.
@@ -73,7 +82,28 @@ A StatusNotifierItem tray icon appears when the desktop has an AppIndicator host
 Its menu has the same actions.
 The app frees the model from Ollama memory after the idle time in General.
 
-On first launch, **Set up Iris** has three steps: welcome, Ollama connection and model, and a practice sentence.
+On first launch, **Set up Iris** has three steps: welcome with the **Enable accessibility** button, Ollama connection and model, and a practice sentence.
+
+## Quick Fix
+
+Quick Fix fixes the selected text, or the whole focused text box, with the **Fix** prompt:
+
+1. **AT-SPI accessibility** reads the focused editable text box and its selection. It works for X11, XWayland, and native Wayland apps that expose their accessibility tree (GTK, Qt, Chromium/Electron apps with accessibility enabled, and others).
+2. **XTest** is a fallback for X11 sessions without accessibility. GNOME Wayland blocks XTest input injection to XWayland apps, so it is skipped on Wayland sessions.
+3. **Clipboard** is the final fallback: copy the text first, run Quick Fix, then paste the result.
+
+Safety rules match upstream Iris:
+
+- Unchanged text is left alone and says **No changes needed.**
+- A translation or a large rewrite is not pasted in place. The result goes to the clipboard with a **Review before replacing** notice.
+- Replacement happens only if the same field is still focused and its text has not changed; otherwise the result goes to the clipboard.
+- Password fields are never read. Apps in **Settings › Apps** (password managers by default) are skipped before any text is read.
+
+The default Quick Fix trigger is **TapCtrl**: tap the left or right Ctrl key twice (each tap under 300 ms, the second within 400 ms of the first release).
+**Settings › Shortcuts › Install GNOME shortcuts** installs the embedded `iris-quickfix@bevry.org` GNOME Shell extension that watches for this gesture and writes the focused window's app id so per-app tones and excluded apps work on native Wayland too.
+It also registers `iris-gtk --open` as a GNOME custom shortcut.
+You can replace `TapCtrl` with a key chord such as `Ctrl+Alt+Shift+G`; the extension then leaves the tap gesture idle while continuing to report the focused app.
+Run `iris-gtk --install-shortcuts` to do the same from a terminal.
 
 ## Settings pages
 
@@ -83,15 +113,19 @@ Open **Settings** to change:
 - **Tones**: reorder tones, hide tones from the mode bar, add and remove custom tones, and edit style rules.
 - **Words**: words and phrases Iris never changes.
 - **Apps**: apps where Iris is turned off (password managers are on the list at start) and a starting tone for each app.
-- **Shortcuts**: Open Iris and Quick Fix shortcuts, with **Install GNOME shortcuts** to register them as GNOME custom shortcuts.
+- **Shortcuts**: Open Iris and Quick Fix triggers, **Enable accessibility**, and **Install GNOME shortcuts**.
 - **Model & memory**: Ollama server URL, model list, **Disable model thinking**, loaded models, **Free model memory**, and **Pull a model**.
-- **Updates**: check GitHub releases and read the upstream changelog.
+- **Updates**: check GitHub releases, **Install update** when a Linux package with a SHA-256 checksum is attached, and read the upstream changelog.
 - **Privacy** and **About**.
 
 Settings are stored in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`).
 Iris remembers the main-window position and size in `windowGeometry` and restores them on the next launch, clamped to the current screen layout.
 It uses the X11 backend through XWayland for this placement. Set `IRIS_GTK_BACKEND=wayland` to force native Wayland; window position restore is not available on Wayland.
 Context menus use the stock GTK widgets and theme.
+
+**Install update** downloads the release tarball and its `.sha256` checksum from GitHub, verifies the checksum in Rust, unpacks the archive with `tar`, and atomically replaces `~/.local/bin/iris-gtk`.
+Restart Iris after installing.
+If a release has no Linux package or checksum, the Updates page shows the release link instead.
 
 ## Command line
 
@@ -100,6 +134,7 @@ The binary also runs without a display:
 ```bash
 iris-gtk --open
 iris-gtk --quick-fix
+iris-gtk --install-shortcuts
 iris-gtk --smoke-test
 iris-gtk --list-models
 iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
@@ -110,7 +145,8 @@ printf 'hey team, i has a error' | iris-gtk --check - --mode fix
 ```
 
 The `--open` command opens the window or focuses the running window.
-The `--quick-fix` command reads the clipboard, fixes it, writes the result back, and shows a notification when `notify-send` is available.
+The `--quick-fix` command fixes the focused text box when accessibility is on, or the clipboard otherwise, and shows a notification when `notify-send` is available.
+The `--install-shortcuts` command writes and enables the Iris Quick Fix GNOME Shell extension and installs the configured GNOME shortcuts.
 
 Options:
 
@@ -126,6 +162,7 @@ Environment variables:
 - `OLLAMA_HOST`: default Ollama server when the settings file has no URL.
 - `IRIS_OLLAMA_MODEL`: default model when the settings file has no model.
 - `IRIS_GTK_HOME`: directory that holds `settings.json`, for tests.
+- `IRIS_UPDATE_BIN`: override the binary installed by **Install update**, for tests.
 - `IRIS_GTK_BACKEND=wayland`: use native Wayland instead of XWayland.
 - `IRIS_GTK_NO_TRAY=1`: do not start the StatusNotifierItem tray.
 - `IRIS_GTK_SKIP_SETUP=1`: skip the first-run setup wizard.
@@ -140,7 +177,7 @@ The `gtk/` crate has these modules:
 
 - `app.rs` builds the GTK4 window, header menu, mode buttons, diff view, word-insight dialogs, idle timer, and tray polling.
 - `settings_ui.rs` builds the nine Settings pages (General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, About).
-- `setup_ui.rs` builds the three-step first-run wizard.
+- `setup_ui.rs` builds the three-step first-run wizard, including the accessibility button.
 - `checker.rs` runs one check: protect, prompt, stream, restore, guard, and diff; it also runs change explanations and word lookups.
 - `protector.rs` masks mentions, links, code, emails, emoji shortcodes, and glossary terms with `{{n}}` placeholders.
 - `prompts.rs` holds the Fix, tone, translate, explanation, and word-guide prompts and the custom tones.
@@ -149,13 +186,16 @@ The `gtk/` crate has these modules:
 - `learn.rs` detects words the writer puts back after applying a result.
 - `diff.rs` computes the word diff, changed-word count, and changed-word pairs.
 - `tones.rs` owns tone order, hidden tones, defaults, and per-app starting tones.
-- `shortcuts.rs` parses shortcuts and installs GNOME custom shortcuts.
+- `shortcuts.rs` parses shortcuts and the TapCtrl trigger, installs GNOME custom shortcuts, and writes the embedded GNOME Shell extension.
+- `gnome-extension/` holds the Iris Quick Fix GNOME Shell extension (`extension.js`, `metadata.json`) that detects tap-twice Ctrl and writes the focused app id for Wayland.
+- `accessibility.rs` reads and replaces focused text through AT-SPI over D-Bus, skips password fields and excluded apps, and checks that the field is unchanged before replacing.
+- `focus.rs` chooses AT-SPI, the X11 XTest fallback, or the clipboard fallback.
 - `clipboard.rs` reads, writes, and notifies through `wl-clipboard`, `xsel`, or `xclip`.
 - `tray.rs` provides the StatusNotifierItem menu through `ksni`.
-- `updates.rs` checks the fork's GitHub releases on request.
+- `updates.rs` checks the fork's GitHub releases, verifies SHA-256 checksums, and atomically installs the Linux package.
 - `ollama.rs` calls `/api/tags`, `/api/version`, `/api/ps`, `/api/chat`, `/api/generate`, and `/api/pull`.
 - `settings.rs` reads and writes `settings.json` and the XDG autostart entry.
-- `window_state.rs` reads and restores the main-window rectangle and the active X11 app through X11.
+- `window_state.rs` reads and restores the main-window rectangle, reads the extension's focused-app file, and reads the active X11 app through X11.
 
 The rules follow the upstream Iris Swift and GPUI implementations.
 The crate keeps the upstream MIT notice in the source comments.
@@ -168,11 +208,13 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 
 ## Limits
 
-- Native Wayland blocks global keyboard grabs and active-window text capture. The GTK app uses XWayland for window position, per-app detection, and global shortcuts. Quick Fix reads and writes the clipboard, so copy the text first and paste the result after.
-- Per-app starting tones and excluded apps match the focused window class of X11 and XWayland apps. Native Wayland windows may not report a class to X11.
-- GNOME custom shortcuts are registered through `gsettings` by the **Install GNOME shortcuts** button and call `iris-gtk --open` and `iris-gtk --quick-fix`. Keyboard focus is never read from password fields.
+- AT-SPI direct Quick Fix needs accessibility enabled and an app that exposes an editable text interface. Some native Wayland apps and games expose no accessible text box; those fall back to the clipboard.
+- XTest synthetic keys do not work for XWayland apps under GNOME Wayland; XTest is only used on X11 sessions.
+- Tap-twice Ctrl and native Wayland focused-app detection need the Iris Quick Fix GNOME Shell extension (GNOME Shell 45–51). Without it, per-app tones and excluded apps match X11/XWayland window classes and AT-SPI application names.
+- Per-app tones and excluded apps match app ids, window classes, or AT-SPI application names.
+- GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris-gtk --install-shortcuts`. Log out and back in if GNOME Shell does not pick up a newly installed extension yet.
 - The GNOME top bar shows the tray icon only with an AppIndicator extension. The header **Menu** button always has the same actions.
 - The GTK app talks to an HTTP Ollama URL. Use the local default URL or a plain HTTP URL on your network.
 - Input is limited to 6000 characters per check, matching upstream Iris.
-- Update checks open a release link. The app does not self-update.
+- Update checks and installs contact GitHub only when you ask (or launch with automatic checks on). Self-update needs a release with the matching Linux tarball and `.sha256` asset; otherwise it opens the release link.
 - The selected Ollama model controls the quality of the fix, rewrite, explanation, translation, and word guide. Small models can make small or incorrect edits.

@@ -22,7 +22,7 @@ Non-goals for the fork:
 
 - changing the upstream macOS or Windows apps;
 - cloud inference, accounts, analytics, or telemetry;
-- direct replacement in a native Wayland window, because Wayland blocks global key injection;
+- direct replacement in native Wayland apps that do not expose an editable AT-SPI text interface;
 - installing new models without Ollama.
 
 ## 2. Architecture
@@ -37,13 +37,13 @@ Non-goals for the fork:
 | Fedora packaging | `scripts/build-linux-gtk.sh`, `scripts/install-linux-gtk.sh`, desktop entry | Mirrors the upstream script style and the Bevry build skill. |
 | CI | `.github/workflows/linux-gtk.yml` on `fedora:45` | Checks tests, release build, and binary smoke checks on the target distribution. |
 | Settings UI | `settings_ui.rs` with a sidebar and nine pages | Matches the upstream Settings topics on GTK4. |
-| Setup wizard | `setup_ui.rs` three-step wizard | Covers first-run Ollama connection, model choice, and practice. |
+| Setup wizard | `setup_ui.rs` three-step wizard | Covers first-run accessibility, Ollama connection and model choice, and practice. |
 | Insights | `Explain` and `Word guide` dialogs plus CLI flags | Explains changes and gives definitions, usage guidance, and etymology through Ollama. |
 | Language | `language.rs` detection with `Prompts::translate_turns` | Sends non-English drafts through the upstream translation flow. |
-| Shortcuts | GNOME custom shortcuts through `gsettings` and `shortcuts.rs` | Works on GNOME Wayland without global key injection. |
-| Quick Fix | `clipboard.rs` plus `iris-gtk --quick-fix` | Works across apps through the clipboard; native Wayland blocks direct paste injection. |
+| Shortcuts | GNOME custom shortcuts through `gsettings` and an embedded GNOME Shell extension (`iris-quickfix@bevry.org`) | Registers key chords and the default tap-twice Ctrl trigger on GNOME Wayland; the extension also reports the focused app for Wayland per-app settings. |
+| Quick Fix | AT-SPI direct capture/replace through `accessibility.rs` and `focus.rs`, XTest on X11, clipboard fallback | Reads the selected or focused text and replaces it when accessibility is on; falls back safely when an app exposes no accessible text. |
 | Tray and menu | `ksni` StatusNotifierItem and the header Menu button | Provides the upstream menu actions; GNOME needs an AppIndicator extension for the tray icon. |
-| Updates | `updates.rs` checking the fork's GitHub releases | Shows a release link; does not self-update. |
+| Updates | `updates.rs` checking the fork's GitHub releases, verifying SHA-256 checksums, and installing the Linux tarball | Downloads and atomically replaces `~/.local/bin/iris-gtk`; `.github/workflows/release.yml` publishes the tarball and checksum on `v*` tags. |
 
 The GTK crate has one main window, Settings, Setup, and insight dialogs.
 `app.rs` owns widgets and spawns one background thread per check or Ollama action.
@@ -66,7 +66,7 @@ A failed guard attempt retries once with a strict editor prompt and a temperatur
 An explicit "nothing to correct" answer returns the draft unchanged.
 
 The command line uses the same pipeline without starting GTK.
-CLI options: `--open`, `--quick-fix`, `--check`, `--lookup`, `--list-models`, `--smoke-test`, `--version`, and `--help`.
+CLI options: `--open`, `--quick-fix`, `--install-shortcuts`, `--check`, `--lookup`, `--list-models`, `--smoke-test`, `--version`, and `--help`.
 
 ## 3. Protocol and data decisions
 
@@ -106,7 +106,8 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
   "appModes": {"org.gnome.Mail": "professional"},
   "excludedApps": [{"id": "1password", "name": "1Password"}],
   "openShortcut": "Ctrl+Alt+G",
-  "quickFixShortcut": "Ctrl+Alt+Shift+G",
+  "quickFixShortcut": "TapCtrl",
+  "shortcutVersion": 1,
   "onboarded": true,
   "idleMinutes": 30,
   "loadAtLaunch": false,
@@ -119,8 +120,10 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 `think` values are `null` (Ollama default), `false` (disable thinking), or `true`.
 `windowGeometry` stores the main window's X11 root rectangle and is restored on the next launch, clamped to the current root size.
 `toneOrder` and `hiddenTones` control the mode bar; `defaultMode` and `appModes` choose the starting tone.
-`excludedApps` blocks Quick Fix for matching window classes; defaults include password managers.
-`openShortcut` and `quickFixShortcut` are installed as GNOME custom shortcuts that call `iris-gtk --open` and `iris-gtk --quick-fix`.
+`excludedApps` blocks Quick Fix for matching app ids, window classes, or AT-SPI app names; defaults include password managers.
+`quickFixShortcut` defaults to `TapCtrl` (tap Ctrl twice). Other values are key chords such as `Ctrl+Alt+Shift+G`.
+`shortcutVersion` is 1; older files are migrated once from the old `Ctrl+Alt+Shift+G` placeholder default to `TapCtrl`.
+`openShortcut` is installed as a GNOME custom keybinding calling `iris-gtk --open`; `quickFixShortcut` is a GNOME keybinding when it is a chord, or the embedded GNOME Shell extension tap gesture when it is `TapCtrl`.
 `loadAtLaunch` writes or removes `~/.config/autostart/bevry-iris-gtk.desktop`.
 
 ### Prompts and protection
@@ -138,7 +141,8 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 - `IRIS_GTK_SKIP_SETUP=1` skips the setup wizard, `IRIS_GTK_OPEN_SETTINGS=1` opens Settings, `IRIS_GTK_OPEN_SETUP=1` opens Setup, and `IRIS_GTK_NO_TRAY=1` disables the tray.
 - `IRIS_GTK_BACKEND=wayland` keeps the native Wayland backend and disables X11 position restore.
 - Context menus and other popovers use the stock GTK theme. The app sets the GTK light color scheme and does not override popover CSS.
-- Network calls go to the configured Ollama URL, plus an explicit or opt-in GitHub release check with `curl`.
+- Network calls go to the configured Ollama URL, plus explicit update checks and downloads from GitHub with `curl` when requested or when automatic checks are enabled.
+- `IRIS_UPDATE_BIN` overrides the binary installed by self-update in tests.
 
 ## 4. Hard-won lessons and revisions
 
@@ -154,7 +158,9 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 - **Word insights.** Explain sends the draft, result, and changed word pairs for usage notes; Word guide asks for definition, usage guide, and etymology as three sections.
 - **Language check without Foundation.** Linux has no Apple NaturalLanguage framework, so `language.rs` uses script ratios plus small function-word lists for Hinglish, Spanish, French, German, and Portuguese.
 - **Keep words.** After **Use**, edits to the editor are compared with the applied result; a restored changed word offers **Keep it** and adds the word to the glossary.
-- **Quick Fix on Wayland.** Native Wayland blocks synthetic key events and focused text capture. Quick Fix uses the clipboard through `wl-clipboard` or `xsel`, and global shortcuts use GNOME custom shortcuts.
+- **Quick Fix on Wayland.** XTest fake keys from XWayland do not reach XWayland windows under GNOME Wayland, even though the XTest extension is advertised. AT-SPI over D-Bus reads and replaces the focused editable text box for GTK, Qt, Chromium/Electron, and other accessible apps on both Wayland and XWayland. XTest remains the X11-session fallback, and the clipboard is the final fallback. AT-SPI `SetTextContents` is verified against the unchanged text before replacing; translations and heavy rewrites are never pasted in place.
+- **Tap-twice Ctrl and Wayland app ids.** GNOME custom shortcuts cannot bind modifier-only taps, so an embedded GNOME Shell extension watches Ctrl taps and runs `iris-gtk --quick-fix`. It also writes the focused window's app id to `$XDG_RUNTIME_DIR/bevry-iris-gtk/focus-app`, which lets per-app tones and excluded apps handle native Wayland windows. Removing or changing the chord writes `tap-ctrl-enabled=off` so the extension keeps reporting focus without firing the tap gesture.
+- **Self-update.** Releases now publish `iris-gtk-linux-<arch>.tar.gz` and its `.sha256`. The Updates page downloads both with `curl`, verifies SHA-256 in Rust, unpacks with `tar`, checks the ELF header, and atomically renames the binary over `~/.local/bin/iris-gtk`. Restarting applies it; no password or package manager is needed.
 
 ## 5. Decision register
 
@@ -168,14 +174,14 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 | Settings under `~/.config/bevry-iris-gtk` | XDG convention and separate from upstream Iris. | Settings migration into a shared Iris directory is needed. |
 | X11 backend via XWayland | GNOME Wayland cannot position toplevel windows; X11 lets the app restore its display, position, and size. | GNOME adds a Wayland window placement protocol or the app targets pure Wayland. |
 | Stock GTK menus and light color scheme | Stock widgets keep correct borders and behavior; the light scheme keeps text readable on the paper UI. | The app adopts a full libadwaita theme. |
-| GNOME custom shortcuts for global keys | Work on GNOME Wayland without blocking global grabs. | The app implements XDG GlobalShortcuts or a tray-only workflow. |
-| Clipboard Quick Fix | Works across native Wayland and X11 apps without input injection. | Wayland exposes a safe focused-text API. |
+| GNOME custom shortcuts plus embedded Iris Quick Fix extension | Key chords work through gsettings; the extension adds modifier-only tap-twice Ctrl and Wayland focused-app detection without blocking input globally. | XDG GlobalShortcuts supports modifier-only triggers and focused-app metadata, or the app stops targeting GNOME. |
+| AT-SPI Quick Fix with XTest and clipboard fallbacks | AT-SPI works across Wayland and X11 apps that expose accessibility; XTest covers X11 sessions without accessibility; clipboard always works. | A focused-text portal or standard Linux accessibility replacement API replaces AT-SPI. |
+| Self-update verifies SHA-256 and replaces `~/.local/bin/iris-gtk` | A user-local binary needs no package manager password; checksum verification protects the download. | Flatpak or distribution packages take over updates. |
 | New work under RPL-1.5, upstream under MIT | Respects the upstream MIT licence and Bevry's licence skill. | Upstream changes its licence or the fork is upstreamed. |
 
 ## 6. Open items
 
-- Direct focused-app read and replace on native Wayland (blocked by compositor policy).
-- Flatpak packaging and a signed Linux release workflow.
+- Direct focused-app read and replace in native Wayland apps that expose no AT-SPI editable text interface.
+- Flatpak packaging and a signed (Sigstore/cosign or GPG) Linux release workflow.
 - HTTPS support for a remote Ollama URL.
-- Automatic installer for the downloaded release (updates currently open the release link).
-- More automated UI tests and a screenshot refresh in CI.
+- More automated UI tests, a screenshot refresh in CI, and live GNOME Shell extension tests across GNOME versions.

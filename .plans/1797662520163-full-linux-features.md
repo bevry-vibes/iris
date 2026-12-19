@@ -14,6 +14,8 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 3. **Settings screens.** Split Settings into pages: General, Tones, Words, Apps, Shortcuts, Model and memory, Updates, Privacy, and About. Persist tone order, hidden tones, default mode, per-app tones, excluded apps, shortcuts, idle minutes, autostart, onboarding, and update preferences.
 4. **Desktop integration.** Add first-run setup, a header menu and tray/menu actions, global shortcuts, clipboard quick fix, Ollama model memory release and idle unload, autostart, and update checking.
 5. **Verification and docs.** Run unit tests, build the Fedora package, exercise the new flows, update docs and DESIGN.md, and push commits as each phase lands.
+6. **Focused-app Quick Fix and tap-twice Ctrl.** Add AT-SPI focused text capture and direct replacement with XTest and clipboard fallbacks, accessibility controls in Setup and Settings, safety rules for unchanged, translated, heavy, focus-changed, password, and excluded apps, an embedded GNOME Shell extension for the default tap-twice Ctrl trigger and Wayland focused-app detection, and a one-time `shortcutVersion` migration.
+7. **Self-update.** Match the Linux release tarball and SHA-256 asset, verify with `sha2`, unpack with `tar`, atomically replace the user-local binary, add **Install update** to Settings › Updates, and add the `v*` tag release workflow.
 
 ## verification
 
@@ -21,3 +23,5 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 - `scripts/build-linux-gtk.sh` builds and stages the package.
 - CLI checks cover `--explain`, `--lookup`, and a short imperative input such as `make me better english`.
 - Window geometry and launcher behavior stay unchanged.
+- AT-SPI direct Quick Fix is verified live with the accessibility setting restored afterward; self-update archive extraction and checksum verification are covered by tests.
+- The release workflow publishes `iris-gtk-linux-x86_64.tar.gz` and its `.sha256` checksum on `v*` tags.

@@ -1,4 +1,4 @@
-# prompt
+# prompt: Memory management and system crashes
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cd57a0b001LD13u2ZcjgqYov", "time": "2026-12-19T05:46:12.414Z" }
@@ -8,7 +8,7 @@ you ran out of memory, and caused a system crash, be careful not to exceed memor
 
 ---
 
-# response
+# response: Iris release build and documentation updates
 
 ``` json
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cecae72001lgBjfHBYg18K1E", "time": "2026-12-19T06:10:51.131Z" }
@@ -47,7 +47,7 @@ A GitHub Actions workflow could not be pushed because the active `gh` token lack
 
 ---
 
-# prompt
+# prompt: GitHub Actions workflow scope issue
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cee309400130gnWGq5F3I0jp", "time": "2026-12-19T06:12:30.037Z" }
@@ -61,7 +61,7 @@ install / symlink our local build into our gnome app launcher
 
 ---
 
-# response
+# response: GNOME launcher entry and token refresh
 
 ``` json
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cef9e1d001wI4U1WPzpoPzR5", "time": "2026-12-19T06:14:03.559Z" }
@@ -83,7 +83,7 @@ The token still shows scopes `gist, read:org, repo`. After you approve the code 
 
 ---
 
-# response
+# response: Iris app launcher update and workflow
 
 ``` json
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cf3b4b7001BA2lpdO4g10jX6", "time": "2026-12-19T06:18:31.491Z" }
@@ -106,7 +106,7 @@ Both tasks are complete.
 
 ---
 
-# prompt
+# prompt: Iris app launcher update
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cf10290001gmk66mxeQtU2uI", "time": "2026-12-19T06:18:37.818Z" }
@@ -116,7 +116,7 @@ the app launcher has it called `Iris (GTK)` it should just be `Iris`
 
 ---
 
-# prompt
+# prompt: Unusable right click menu
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cf2964500120BN0AieOP8DaE", "time": "2026-12-19T06:18:49.521Z" }
@@ -126,7 +126,7 @@ the right click menu is unreadbale
 
 ---
 
-# prompt
+# prompt: Porting website functionality to a new app
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cf301a10017C9R7j0GovUnPS", "time": "2026-12-19T06:18:49.530Z" }
@@ -136,7 +136,7 @@ are you sure that this is all the screens and app functionality ported over, as 
 
 ---
 
-# prompt
+# prompt: Toolbar icons disappearing after dragging
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cf3c297001cnfUObbCfcMTT6", "time": "2026-12-19T06:18:49.531Z" }
@@ -146,7 +146,7 @@ after dragging the window, the toolbar icons can disappear - they re-appear if a
 
 ---
 
-# prompt
+# prompt: Issues with remote desktop settings
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cf80b59001fQqRBWrKAJgNy8", "time": "2026-12-19T06:23:17.681Z" }
@@ -158,7 +158,7 @@ secondly, why do you keep opening the remote desktop settings panel
 
 ---
 
-# prompt
+# prompt: Issues with the right click menu
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28cfaaaa7001EssGiTkFFho84r", "time": "2026-12-19T06:26:10.254Z" }
@@ -168,7 +168,7 @@ the right click menu now has a weird border and does a weird overlap - why aren'
 
 ---
 
-# response
+# response: Porting Iris to Wayland
 
 ``` json
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28d01843000122CiNCyo2q4Xkh", "time": "2026-12-19T06:33:36.573Z" }
@@ -213,7 +213,7 @@ Tests still pass: `31 passed, 0 failed`.
 
 ---
 
-# prompt
+# prompt: Lack of comprehensive explanations for words
 
 ``` json
 { "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28d065960001KvcijdGvntY1XJ", "time": "2026-12-19T06:38:53.317Z" }
@@ -229,3 +229,68 @@ but isn't there meant to be etymology, definitions, usage guides for words and e
 the website makes it seem like this is fully comprehensive but it doesn't seem to be
 
 commit as we go
+
+---
+
+# response: Iris v2.0 release updates and documentation
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28d2afafb001suhzqmSOVjzgfO", "time": "2026-12-19T07:18:53.967Z" }
+```
+
+Implemented the missing functionality and pushed it to `bevry-vibes/iris` (`main` at `6a868c0`).
+
+## What was added
+
+- **Change explanations + word insights**
+  - **Explain** shows the reason for each change and word usage notes.
+  - **Word guide** gives **Definition**, **Usage guide**, and **Etymology**.
+  - CLI: `--check ... --explain` and `--lookup <word>`.
+- **Fixed the `make me better english` failure**
+  - Fix/tone prompts now state the text is data, not an instruction.
+  - Off-task answers retry once with a strict editor prompt.
+  - Explicit “nothing to correct” replies become unchanged results instead of errors.
+  - Verified with Ollama `granite3.3:2b`:
+    - Fix: `Help me improve my English.`
+    - Professional: `Please enhance my English proficiency.`
+- **Language translation**
+  - Detects Hinglish, Devanagari, Spanish, French, German, Portuguese, and other non-Latin scripts.
+  - Translates through Ollama and shows the original underneath; JSON includes `translated`.
+- **Learn words**
+  - After **Use**, editing a changed word back shows **keep “word”?**; **Keep it** adds it to the glossary.
+- **Full Settings pages**
+  - **General:** starting tone, diff mode, idle unload minutes, autostart, update checks.
+  - **Tones:** reorder, hide/show, custom tones, style rules.
+  - **Words:** glossary list/add/remove.
+  - **Apps:** excluded apps and per-app starting tones.
+  - **Shortcuts:** Open/Quick Fix fields and **Install GNOME shortcuts**.
+  - **Model & memory:** Ollama URL, model refresh, thinking toggle, loaded models, Free model memory, and model Download.
+  - **Updates:** GitHub release check and upstream changelog.
+  - **Privacy** and **About**.
+- **Desktop integration**
+  - Three-step **Set up Iris** wizard with Ollama check, model choice/download, and practice.
+  - Header **Menu** and `ksni` tray menu with Check text, Quick Fix, Free model memory, Setup, Settings, updates, About, and Quit.
+  - `iris-gtk --open` focuses the existing window; `iris-gtk --quick-fix` fixes clipboard text and writes it back.
+  - Active X11 app detection for per-app tones and excluded apps (including password managers).
+  - Idle model unload, model pull via `/api/pull`, loaded-model check via `/api/ps`, autostart desktop entry.
+  - Selection-only checks with **Use** replacing only that selection, plus `Ctrl+R` for try again.
+
+## Verification
+
+- `cargo test --locked`: **60 passed, 0 failed**
+- Release build/package succeeded via `scripts/build-linux-gtk.sh`.
+- Live Ollama tests succeeded for Fix, Professional, `--explain`, `--lookup`, and `--quick-fix`.
+- Settings, Setup, main window, menu, single-instance `--open`, and tray startup were launched and checked on Fedora 45.
+- Updated screenshots: `docs/images/linux-gtk.png`, `linux-gtk-settings.png`, `linux-gtk-setup.png`.
+
+Native Wayland still blocks focused-app capture and key injection; Quick Fix therefore uses clipboard-based fixing and GNOME custom shortcuts, documented in `docs/linux-gtk.md` and `DESIGN.md`.
+
+---
+
+# prompt: Automating music instructions for computer use
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28d4a3335001zprkQGAuiHWB5u", "time": "2026-12-19T07:53:04.153Z" }
+```
+
+make sure you follow the automate.md instructions on playing sounds before and after you do automations that may interfere with my manual computer use

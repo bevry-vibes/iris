@@ -14,7 +14,7 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 - https://github.com/bevry-vibes/skills/blob/main/design.md — **applies.** Evergreen decisions live in `DESIGN.md`; dated history lives in `.plans/`
 - [build.md](./build.md) — **applies**, with this project's tweaks (Fedora GTK build, packaging, and artifact names; upstream macOS and Windows build scripts stay unchanged)
 - [license.md](./license.md) — **applies**, with this project's tweaks (upstream Iris is MIT; new work in this fork is RPL-1.5)
-- https://github.com/bevry-vibes/skills/blob/main/automate.md — **does not apply.** This fork adds a Fedora Linux GTK app and does not use macOS automation permissions
+- [automate.md](./automate.md) — **applies**, with this project's tweaks (Fedora sound cues and restore rules for interactive desktop automation; no macOS TCC permissions)
 - https://github.com/bevry-vibes/skills/blob/main/cloudflare.md — **does not apply.** The project has no Cloudflare Workers, CMS, or Relay
 - https://github.com/bevry-vibes/skills/blob/main/emdash.md — **does not apply.** The project has no CMS
 - https://github.com/bevry-vibes/skills/blob/main/python.md — **does not apply.** The new work uses Rust and GTK4; the upstream Python feed script is inherited unchanged
@@ -37,3 +37,7 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 - Do not add custom CSS for GTK popovers or menus. Keep stock GTK menus and the light color scheme.
 - Keep the header Menu, tray menu, and GNOME shortcut commands in sync (`--open` and `--quick-fix`).
 - Keep tone order, hidden tones, defaults, and per-app tones covered by the `tones` tests.
+- Keep direct focused-app Quick Fix on AT-SPI (`accessibility.rs`) with XTest only on X11 sessions and the clipboard fallback intact. Never read password fields or excluded apps.
+- Keep the GNOME Shell extension (`gtk/gnome-extension/`) embedded in `shortcuts.rs`, include GNOME 45 through 51 in `metadata.json`, and keep `TapCtrl` as the default Quick Fix shortcut with the one-time `shortcutVersion` migration.
+- Keep self-update downloads verified against the release `.sha256` asset before replacing `~/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`).
+- Keep release assets named `iris-gtk-linux-<arch>.tar.gz` with a matching `.tar.gz.sha256` file; `.github/workflows/release.yml` publishes them on `v*` tags.
