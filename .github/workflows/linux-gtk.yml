@@ -1,0 +1,44 @@
+name: linux-gtk
+
+on:
+  push:
+    paths:
+      - "gtk/**"
+      - "scripts/build-linux-gtk.sh"
+      - "scripts/install-linux-gtk.sh"
+      - "docs/linux-gtk.md"
+      - ".github/workflows/linux-gtk.yml"
+  pull_request:
+    paths:
+      - "gtk/**"
+      - "scripts/build-linux-gtk.sh"
+      - "scripts/install-linux-gtk.sh"
+      - "docs/linux-gtk.md"
+      - ".github/workflows/linux-gtk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fedora:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: fedora:45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Fedora build dependencies
+        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Run GTK tests
+        working-directory: gtk
+        run: cargo test --locked
+      - name: Build release binary and package
+        run: scripts/build-linux-gtk.sh
+      - name: Smoke test the binary without Ollama
+        run: |
+          ./dist/iris-gtk-linux-x86_64/iris-gtk --version
+          ./dist/iris-gtk-linux-x86_64/iris-gtk --help | head -5

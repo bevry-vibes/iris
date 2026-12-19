@@ -35,7 +35,7 @@ Non-goals for the first Linux release:
 | Fedora inference | Ollama HTTP API at the configured URL | Ollama provides local model management and a stable chat API on Fedora without a Swift toolchain. |
 | HTTP client | `ureq` with `serde_json` | Small blocking client for local HTTP and streaming NDJSON. |
 | Fedora packaging | `scripts/build-linux-gtk.sh`, `scripts/install-linux-gtk.sh`, desktop entry | Mirrors the upstream script style and the Bevry build skill. |
-| Tests and validation | `cargo test --locked`, `scripts/build-linux-gtk.sh`, and a live Ollama check on Fedora 45 | Proves the target distribution without a GitHub Actions workflow. |
+| CI | `.github/workflows/linux-gtk.yml` on `fedora:45` | Checks tests, release build, and binary smoke checks on the target distribution. |
 
 The GTK crate has one window and one settings dialog.
 `app.rs` owns widgets and spawns one background thread per check.
@@ -128,7 +128,6 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 
 - Wayland global shortcuts and active-application text capture.
 - A StatusNotifierItem tray and login autostart for GNOME.
-- A GitHub Actions workflow for Fedora tests and builds. The active `gh` token has no `workflow` scope, so the workflow is deferred until one is available.
 - A GitHub release workflow that publishes `iris-gtk-linux-<arch>.tar.gz` and its checksum.
 - HTTPS support for a remote Ollama URL.
 - Flatpak packaging.

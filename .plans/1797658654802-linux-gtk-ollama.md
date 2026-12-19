@@ -14,8 +14,7 @@ Make the fork follow the Bevry skills, run on Fedora Linux with GTK4, and use Ol
 2. Bevry skill conformance: `AGENTS.md`, `DESIGN.md`, `.plans/`, `LICENSE.md`, `.editorconfig`, `.gitattributes`, `.gitignore`, and local tweak files.
 3. A Rust GTK4 application in `gtk/` (`iris-gtk`) that runs on Fedora and uses Ollama.
 4. Tests for the protected-text masker, prompts, fix guard, word diff, Ollama protocol, and the checks.
-5. A Fedora build and install script, a desktop entry, and an icon.
-   A GitHub Actions workflow is deferred because the active `gh` token has no `workflow` scope.
+5. A Fedora build and install script, a desktop entry, an icon, and a CI workflow.
 6. Documentation in the root README and `docs/linux-gtk.md`.
 7. Live verification on this Fedora workstation: build, unit tests, real Ollama fix and tone checks, and a GTK window screenshot.
 
