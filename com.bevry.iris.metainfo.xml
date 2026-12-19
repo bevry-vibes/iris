@@ -43,6 +43,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.13.2" date="2026-12-19">
+      <description>
+        <p>Repair terse English requests such as "help me good english" to natural English and add a Check-to-Use UI interaction test.</p>
+      </description>
+    </release>
     <release version="0.13.1" date="2026-12-19">
       <description>
         <p>Keep model explanations grounded in the actual diff and fall back to an exact change list when the model invents changes.</p>
