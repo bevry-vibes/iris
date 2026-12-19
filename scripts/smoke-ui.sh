@@ -12,6 +12,9 @@ fi
 
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
+export GSK_RENDERER="${GSK_RENDERER:-cairo}"
+export NO_AT_BRIDGE=1
+export GTK_A11Y=none
 
 run_case() {
 	local name=$1
