@@ -54,6 +54,8 @@ Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
 - Press **Explain** to see why each change was made and short word notes for the changed words.
 - Press **Word guide** to look up a word or phrase: its definition, usage guide, and etymology. Select a word in the editor first to look it up directly.
 - Press **Paste** to read text from the clipboard.
+- When the draft is mostly another language (Hindi, Hinglish, Devanagari, Spanish, and others), **Fix** translates it to English and shows the original underneath.
+- Press **Use**, then edit the text back. If you restore a word Iris changed, Iris asks **keep "word"?** and adds it to Words when you choose **Keep it**.
 
 Open **Settings** to change:
 
@@ -110,7 +112,9 @@ The `gtk/` crate has these modules:
 - `protector.rs` masks mentions, links, code, emails, emoji shortcodes, and glossary terms with `{{n}}` placeholders.
 - `prompts.rs` holds the Fix, tone, translate, explanation, and word-guide prompts and the custom tones.
 - `fix_guard.rs` cleans model wrappers, strips thinking blocks, rejects off-task answers, and judges Fix edits.
-- `diff.rs` computes the word diff and changed-word count.
+- `language.rs` detects non-English drafts for automatic translation.
+- `learn.rs` detects words the writer puts back after applying a result.
+- `diff.rs` computes the word diff, changed-word count, and changed-word pairs.
 - `ollama.rs` calls `/api/tags`, `/api/version`, and streaming `/api/chat`.
 - `settings.rs` reads and writes `settings.json`.
 - `window_state.rs` reads and restores the main-window rectangle through X11.

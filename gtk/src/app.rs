@@ -16,6 +16,7 @@ use gtk::{
 use crate::checker::{self, CheckResult};
 use crate::diff::Seg;
 use crate::fix_guard::VerdictKind;
+use crate::learn::{self, AppliedEdit};
 use crate::ollama::{OllamaClient, OllamaModel};
 use crate::prompts::{self, Mode};
 use crate::settings::{self, Settings};
@@ -27,6 +28,8 @@ struct State {
 	models: Vec<OllamaModel>,
 	mode: Mode,
 	result: Option<CheckResult>,
+	last_applied: Option<AppliedEdit>,
+	keep_offered: Option<String>,
 	generation: u64,
 	cancel: Option<Arc<AtomicBool>>,
 	busy: bool,
@@ -240,31 +243,44 @@ fn show_result(
 	copy_button: &Button,
 	use_button: &Button,
 ) {
-	result_label.set_markup(&diff_markup(&result.segments));
+	let markup = if result.translated {
+		format!(
+			"<span weight=\"bold\" foreground=\"#8a1c4a\">Translated to English</span>\n{}\n\n<span foreground=\"#6b5f55\">Original:</span> {}",
+			escape_markup(&result.text),
+			escape_markup(&result.original)
+		)
+	} else {
+		diff_markup(&result.segments)
+	};
+	result_label.set_markup(&markup);
 	let seconds = result.latency_ms as f64 / 1000.0;
-	let summary = match result.verdict {
-		Some(VerdictKind::Unchanged) => format!("No mistakes found. · {seconds:.1}s · {}", result.model),
-		Some(VerdictKind::Minor) => format!(
-			"Fixed {} word{} · {seconds:.1}s · {}",
-			result.changed_words,
-			if result.changed_words == 1 { "" } else { "s" },
-			result.model
-		),
-		Some(VerdictKind::Heavy) => format!(
-			"Changed {} words. Check that this is still your voice. · {seconds:.1}s · {}",
-			result.changed_words, result.model
-		),
-		None => {
-			if result.unchanged() {
-				format!("{}: no changes. · {seconds:.1}s · {}", result.mode.label, result.model)
-			} else {
-				format!(
-					"{} · {} word{} changed · {seconds:.1}s · {}",
-					result.mode.label,
-					result.changed_words,
-					if result.changed_words == 1 { "" } else { "s" },
-					result.model
-				)
+	let summary = if result.translated {
+		format!("Translated to English · {seconds:.1}s · {}", result.model)
+	} else {
+		match result.verdict {
+			Some(VerdictKind::Unchanged) => format!("No mistakes found. · {seconds:.1}s · {}", result.model),
+			Some(VerdictKind::Minor) => format!(
+				"Fixed {} word{} · {seconds:.1}s · {}",
+				result.changed_words,
+				if result.changed_words == 1 { "" } else { "s" },
+				result.model
+			),
+			Some(VerdictKind::Heavy) => format!(
+				"Changed {} words. Check that this is still your voice. · {seconds:.1}s · {}",
+				result.changed_words, result.model
+			),
+			None => {
+				if result.unchanged() {
+					format!("{}: no changes. · {seconds:.1}s · {}", result.mode.label, result.model)
+				} else {
+					format!(
+						"{} · {} word{} changed · {seconds:.1}s · {}",
+						result.mode.label,
+						result.changed_words,
+						if result.changed_words == 1 { "" } else { "s" },
+						result.model
+					)
+				}
 			}
 		}
 	};
@@ -1041,6 +1057,8 @@ pub fn build_ui(app: &Application) {
 			models,
 			mode: Mode::fix(),
 			result: None,
+			last_applied: None,
+			keep_offered: None,
 			generation: 0,
 			cancel: None,
 			busy: false,
@@ -1187,6 +1205,21 @@ pub fn build_ui(app: &Application) {
 	status_label.add_css_class("status-label");
 	root.append(&status_label);
 
+	let keep_bar = GtkBox::new(Orientation::Horizontal, 8);
+	keep_bar.add_css_class("keep-bar");
+	let keep_label = Label::new(None);
+	keep_label.set_xalign(0.0);
+	keep_label.set_hexpand(true);
+	keep_label.set_wrap(true);
+	let keep_yes = Button::with_label("Keep it");
+	keep_yes.add_css_class("suggested-action");
+	let keep_no = Button::with_label("No");
+	keep_bar.append(&keep_label);
+	keep_bar.append(&keep_yes);
+	keep_bar.append(&keep_no);
+	keep_bar.set_visible(false);
+	root.append(&keep_bar);
+
 	window.set_child(Some(&root));
 
 	refresh_model_label(&shared, &model_label);
@@ -1237,8 +1270,15 @@ pub fn build_ui(app: &Application) {
 		let retry_button = retry_button.clone();
 		let copy_button = copy_button.clone();
 		let use_button = use_button.clone();
+		let keep_bar = keep_bar.clone();
 		let tx = tx.clone();
 		check_button.connect_clicked(move |_| {
+			{
+				let mut state = shared.state.borrow_mut();
+				state.last_applied = None;
+				state.keep_offered = None;
+			}
+			keep_bar.set_visible(false);
 			start_check(
 				&shared,
 				&input,
@@ -1265,8 +1305,15 @@ pub fn build_ui(app: &Application) {
 		let retry_button_clone = retry_button.clone();
 		let copy_button = copy_button.clone();
 		let use_button = use_button.clone();
+		let keep_bar = keep_bar.clone();
 		let tx = tx.clone();
 		retry_button.connect_clicked(move |_| {
+			{
+				let mut state = shared.state.borrow_mut();
+				state.last_applied = None;
+				state.keep_offered = None;
+			}
+			keep_bar.set_visible(false);
 			start_check(
 				&shared,
 				&input,
@@ -1302,11 +1349,76 @@ pub fn build_ui(app: &Application) {
 		let input = input.clone();
 		let status_label = status_label.clone();
 		use_button.connect_clicked(move |_| {
-			let text = shared.state.borrow().result.as_ref().map(|r| r.text.clone());
-			if let Some(text) = text {
-				input.buffer().set_text(&text);
+			let result = shared.state.borrow().result.clone();
+			if let Some(result) = result {
+				let candidates = learn::candidates(&result.segments);
+				{
+					let mut state = shared.state.borrow_mut();
+					state.keep_offered = None;
+					state.last_applied = Some(AppliedEdit {
+						result: result.text.clone(),
+						candidates,
+					});
+				}
+				input.buffer().set_text(&result.text);
 				set_status(&status_label, "Result copied into the editor.", false);
 			}
+		});
+	}
+	// Learn words the writer puts back after using the result.
+	{
+		let shared = shared.clone();
+		let keep_bar = keep_bar.clone();
+		let keep_label = keep_label.clone();
+		input.buffer().connect_changed(move |buffer| {
+			let current = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+			let offer = {
+				let state = shared.state.borrow();
+				if state.keep_offered.is_some() {
+					return;
+				}
+				let Some(edit) = &state.last_applied else {
+					return;
+				};
+				learn::detect_reverted_words(edit, &current).into_iter().next()
+			};
+			if let Some(word) = offer {
+				shared.state.borrow_mut().keep_offered = Some(word.clone());
+				keep_label.set_text(&format!(
+					"keep \"{word}\"? You changed it back. Iris won't touch it again."
+				));
+				keep_bar.set_visible(true);
+			}
+		});
+	}
+	{
+		let shared = shared.clone();
+		let keep_bar = keep_bar.clone();
+		let status_label = status_label.clone();
+		keep_yes.connect_clicked(move |_| {
+			let word = shared.state.borrow().keep_offered.clone();
+			if let Some(word) = word {
+				let mut state = shared.state.borrow_mut();
+				if !state.settings.glossary.contains(&word) {
+					state.settings.glossary.push(word.clone());
+					if let Err(error) = state.settings.save() {
+						eprintln!("iris-gtk: cannot save glossary: {error}");
+					}
+				}
+				drop(state);
+				set_status(
+					&status_label,
+					&format!("Kept \"{word}\". Iris won't change it again."),
+					false,
+				);
+			}
+			keep_bar.set_visible(false);
+		});
+	}
+	{
+		let keep_bar = keep_bar.clone();
+		keep_no.connect_clicked(move |_| {
+			keep_bar.set_visible(false);
 		});
 	}
 	// Paste.
@@ -1339,9 +1451,16 @@ pub fn build_ui(app: &Application) {
 		let copy_button = copy_button.clone();
 		let use_button = use_button.clone();
 		let retry_button = retry_button.clone();
+		let keep_bar = keep_bar.clone();
 		clear_button.connect_clicked(move |_| {
 			input.buffer().set_text("");
-			shared.state.borrow_mut().result = None;
+			{
+				let mut state = shared.state.borrow_mut();
+				state.result = None;
+				state.last_applied = None;
+				state.keep_offered = None;
+			}
+			keep_bar.set_visible(false);
 			result_label.set_text("Your fix or rewrite will appear here.");
 			status_label.set_text("");
 			copy_button.set_sensitive(false);

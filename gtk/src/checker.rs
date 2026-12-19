@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crate::diff::{self, Seg};
 use crate::fix_guard::{self, VerdictKind};
+use crate::language;
 use crate::ollama::{ChatOptions, OllamaClient, OllamaError};
 use crate::prompts::{Mode, PromptTurn, Prompts};
 use crate::protector::Protector;
@@ -79,8 +80,15 @@ impl CheckResult {
 	}
 }
 
-fn finish_result(client: &OllamaClient, mode: &Mode, text: &str, restored: &str, latency_ms: u64) -> CheckResult {
-	if mode.is_fix() {
+fn finish_result(
+	client: &OllamaClient,
+	mode: &Mode,
+	text: &str,
+	restored: &str,
+	latency_ms: u64,
+	translated: bool,
+) -> CheckResult {
+	if mode.is_fix() && !translated {
 		let verdict = fix_guard::finalize_fix(text, restored);
 		let changed_words = verdict.changed_words();
 		CheckResult {
@@ -95,19 +103,19 @@ fn finish_result(client: &OllamaClient, mode: &Mode, text: &str, restored: &str,
 			translated: false,
 		}
 	} else {
-		let toned = fix_guard::finalize_tone(text, restored);
-		let segments = diff::diff(text, &toned);
+		let final_text = fix_guard::finalize_tone(text, restored);
+		let segments = diff::diff(text, &final_text);
 		let changed_words = diff::changed_words(&segments);
 		CheckResult {
 			mode: mode.clone(),
 			original: text.to_string(),
-			text: toned,
+			text: final_text,
 			segments,
 			verdict: None,
 			changed_words,
 			latency_ms,
 			model: client.model.clone(),
-			translated: false,
+			translated,
 		}
 	}
 }
@@ -188,6 +196,7 @@ pub fn check_text<F: FnMut(&str)>(
 	let protector = Protector::new(&settings.glossary);
 	let masked = protector.mask(text, false);
 	let body = masked.text.trim().to_string();
+	let translating = mode.is_fix() && language::looks_non_english(&body);
 	let temperatures: [f64; 2] = match (mode.is_fix(), retry) {
 		(true, false) => [0.0, 0.3],
 		(true, true) => [0.6, 0.6],
@@ -205,7 +214,9 @@ pub fn check_text<F: FnMut(&str)>(
 		if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
 			return Err(CheckError::Cancelled);
 		}
-		let turns = if attempt == 0 {
+		let turns = if translating {
+			Prompts::translate_turns(&body)
+		} else if attempt == 0 {
 			Prompts::turns_for(&body, mode, &settings.style_rules)
 		} else {
 			Prompts::strict_turns(&body, mode, &settings.style_rules)
@@ -236,10 +247,10 @@ pub fn check_text<F: FnMut(&str)>(
 			last_error = CheckError::EmptyOutput;
 			continue;
 		}
-		if mode.is_fix() {
+		if mode.is_fix() && !translating {
 			cleaned = fix_guard::capitalizing_i(&cleaned);
 		}
-		if fix_guard::is_off_task(&cleaned, &body, mode.is_fix()) {
+		if !translating && fix_guard::is_off_task(&cleaned, &body, mode.is_fix()) {
 			if fix_guard::indicates_no_change(&cleaned) {
 				let latency_ms = started.elapsed().as_millis() as u64;
 				return Ok(unchanged_result(client, mode, text, latency_ms));
@@ -250,7 +261,7 @@ pub fn check_text<F: FnMut(&str)>(
 		match protector.restore(&cleaned, &masked) {
 			Ok(restored) => {
 				let latency_ms = started.elapsed().as_millis() as u64;
-				return Ok(finish_result(client, mode, text, &restored, latency_ms));
+				return Ok(finish_result(client, mode, text, &restored, latency_ms, translating));
 			}
 			Err(_) => {
 				last_error = CheckError::LostProtectedText;
@@ -486,6 +497,31 @@ mod tests {
 		assert_eq!(result.verdict, None);
 		let request = handle.join().unwrap();
 		assert!(request.contains("professional tone"));
+	}
+
+	#[test]
+	fn translates_hinglish_and_restores_protected_text() {
+		let (client, handle) = fake_ollama("I sent the invoice to {{1}}. Payment will arrive by tomorrow.");
+		let settings = Settings::default();
+		let mode = Mode::fix();
+		let result = check_text(
+			&client,
+			&settings,
+			"maine invoice @alice ko bhej diya hai, kal tak payment aa jayega",
+			&mode,
+			false,
+			None,
+			|_| {},
+		)
+		.unwrap();
+		assert!(result.translated);
+		assert_eq!(result.verdict, None);
+		assert_eq!(
+			result.text,
+			"I sent the invoice to @alice. Payment will arrive by tomorrow."
+		);
+		let request = handle.join().unwrap();
+		assert!(request.contains("any non-English language"));
 	}
 
 	#[test]

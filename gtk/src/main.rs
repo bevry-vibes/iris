@@ -7,6 +7,8 @@ mod app;
 mod checker;
 mod diff;
 mod fix_guard;
+mod language;
+mod learn;
 mod ollama;
 mod prompts;
 mod protector;
@@ -270,6 +272,7 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 			"original": result.original,
 			"text": result.text,
 			"changedWords": result.changed_words,
+			"translated": result.translated,
 			"verdict": verdict,
 			"latencyMs": result.latency_ms,
 			"segments": segments,
