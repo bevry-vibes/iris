@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "iris"
-version = "0.13.3"
+version = "0.13.4"
 dependencies = [
  "ed25519-dalek",
  "gtk4",

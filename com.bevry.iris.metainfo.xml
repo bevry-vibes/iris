@@ -43,6 +43,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.13.4" date="2026-12-19">
+      <description>
+        <p>Make tone rewrites reliable on personal and sensitive drafts with concise single-turn prompts, thinking-aware retries, tidy-only Funny handling, and default model guidance that prefers capable installed models.</p>
+      </description>
+    </release>
     <release version="0.13.3" date="2026-12-19">
       <description>
         <p>Make tone outputs clean of chat replies, wrapper tags, duplicates, and invented placeholders; focus Explain and Word guide on result selections; and add visual spacing between diff styles.</p>
