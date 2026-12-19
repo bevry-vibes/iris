@@ -46,6 +46,24 @@ jobs:
         with:
           name: linux-gtk-package
           path: dist
+      - name: Sign Linux package
+        env:
+          IRIS_RELEASE_SIGNING_KEY: ${{ secrets.IRIS_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$IRIS_RELEASE_SIGNING_KEY" ]; then
+            echo "error: IRIS_RELEASE_SIGNING_KEY repository secret is missing" >&2
+            exit 1
+          fi
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          chmod 600 "$key"
+          printf '%s\n' "$IRIS_RELEASE_SIGNING_KEY" > "$key"
+          openssl pkeyutl -sign -inkey "$key" -rawin \
+            -in dist/iris-gtk-linux-x86_64.tar.gz \
+            -out dist/iris-gtk-linux-x86_64.tar.gz.sig
+          openssl pkeyutl -verify -pubin -inkey gtk/assets/iris-release-public.pem -rawin \
+            -in dist/iris-gtk-linux-x86_64.tar.gz \
+            -sigfile dist/iris-gtk-linux-x86_64.tar.gz.sig
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,5 +72,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             dist/iris-gtk-linux-x86_64.tar.gz \
             dist/iris-gtk-linux-x86_64.tar.gz.sha256 \
+            dist/iris-gtk-linux-x86_64.tar.gz.sig \
             --title "$GITHUB_REF_NAME" \
             --notes-from-tag

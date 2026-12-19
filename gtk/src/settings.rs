@@ -320,6 +320,14 @@ mod tests {
 		assert_eq!(normalize_url(""), "http://127.0.0.1:11434");
 		assert_eq!(normalize_url("127.0.0.1:11434/"), "http://127.0.0.1:11434");
 		assert_eq!(normalize_url("http://localhost:11434///"), "http://localhost:11434");
+		assert_eq!(
+			normalize_url("https://ollama.example.test:11434/"),
+			"https://ollama.example.test:11434"
+		);
+		assert_eq!(
+			normalize_url("ollama.example.test:11434"),
+			"http://ollama.example.test:11434"
+		);
 	}
 
 	#[test]

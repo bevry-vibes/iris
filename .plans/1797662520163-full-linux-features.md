@@ -16,6 +16,7 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 5. **Verification and docs.** Run unit tests, build the Fedora package, exercise the new flows, update docs and DESIGN.md, and push commits as each phase lands.
 6. **Focused-app Quick Fix and tap-twice Ctrl.** Add AT-SPI focused text capture and direct replacement with XTest and clipboard fallbacks, accessibility controls in Setup and Settings, safety rules for unchanged, translated, heavy, focus-changed, password, and excluded apps, an embedded GNOME Shell extension for the default tap-twice Ctrl trigger and Wayland focused-app detection, and a one-time `shortcutVersion` migration.
 7. **Self-update.** Match the Linux release tarball and SHA-256 asset, verify with `sha2`, unpack with `tar`, atomically replace the user-local binary, add **Install update** to Settings › Updates, and add the `v*` tag release workflow.
+8. **Remote HTTPS, signed releases, and extension checks.** Enable rustls HTTPS for remote Ollama URLs, sign release tarballs with Ed25519 in the tag workflow, verify the embedded public key in `updates.rs`, add `--check-update` and `--install-update` CLI commands, test the GNOME gesture state machine with `gjs`, and queue the extension in `org.gnome.shell enabled-extensions` when GNOME Shell cannot hot-load it.
 
 ## verification
 
@@ -24,4 +25,6 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 - CLI checks cover `--explain`, `--lookup`, and a short imperative input such as `make me better english`.
 - Window geometry and launcher behavior stay unchanged.
 - AT-SPI direct Quick Fix is verified live with the accessibility setting restored afterward; self-update archive extraction and checksum verification are covered by tests.
-- The release workflow publishes `iris-gtk-linux-x86_64.tar.gz` and its `.sha256` checksum on `v*` tags.
+- The release workflow publishes `iris-gtk-linux-x86_64.tar.gz` with its `.tar.gz.sha256` and Ed25519 `.tar.gz.sig` assets on `v*` tags.
+- `gjs -m gtk/gnome-extension/gesture.test.mjs` passes for the tap-twice Ctrl state machine.
+- HTTPS client probe reached `https://example.com` through rustls (HTTP error response, not a transport error).

@@ -53,7 +53,7 @@ iris-gtk
 `scripts/install-linux-gtk.sh` installs the binary to `~/.local/bin/iris-gtk`, the desktop entry to `~/.local/share/applications/com.bevry.iris-gtk.desktop`, and the icon to the hicolor icon theme.
 Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
 
-The `release` GitHub Actions workflow builds the same Linux tarball and SHA-256 checksum for tags matching `v*` and attaches them to the GitHub release.
+The `release` GitHub Actions workflow builds the same Linux tarball and SHA-256 checksum for tags matching `v*`, signs the tarball with Ed25519 (`openssl pkeyutl`), verifies it against `gtk/assets/iris-release-public.pem`, and attaches the `.tar.gz`, `.tar.gz.sha256`, and `.tar.gz.sig` files to the GitHub release. The private key is stored only in the repository secret `IRIS_RELEASE_SIGNING_KEY`.
 
 ## Use the window
 
@@ -135,6 +135,8 @@ The binary also runs without a display:
 iris-gtk --open
 iris-gtk --quick-fix
 iris-gtk --install-shortcuts
+iris-gtk --check-update
+iris-gtk --install-update
 iris-gtk --smoke-test
 iris-gtk --list-models
 iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
@@ -146,7 +148,9 @@ printf 'hey team, i has a error' | iris-gtk --check - --mode fix
 
 The `--open` command opens the window or focuses the running window.
 The `--quick-fix` command fixes the focused text box when accessibility is on, or the clipboard otherwise, and shows a notification when `notify-send` is available.
-The `--install-shortcuts` command writes and enables the Iris Quick Fix GNOME Shell extension and installs the configured GNOME shortcuts.
+The `--install-shortcuts` command writes and enables the Iris Quick Fix GNOME Shell extension and installs the configured GNOME shortcuts. On Wayland, GNOME Shell does not discover a newly installed extension until the next login, so the command queues it in `org.gnome.shell enabled-extensions` and asks for a logout and login.
+The `--check-update` command asks GitHub for the latest fork release and prints whether a newer release exists.
+The `--install-update` command downloads the latest Linux release tarball, its Ed25519 `.sig` signature, and its `.sha256` checksum, verifies both, and installs the binary into `~/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`). It can also reinstall the current release.
 
 Options:
 
@@ -155,14 +159,14 @@ Options:
 - `--ollama-url <url>`: overrides the Ollama URL.
 - `--explain`: with `--check`, explains each change and gives word notes.
 - `--lookup <word>`: prints a definition, usage guide, and etymology for a word or phrase.
-- `--json`: prints JSON for `--check`, `--lookup`, `--list-models`, and `--smoke-test`.
+- `--json`: prints JSON for `--check`, `--lookup`, `--list-models`, `--smoke-test`, `--check-update`, and `--install-update`.
 
 Environment variables:
 
 - `OLLAMA_HOST`: default Ollama server when the settings file has no URL.
 - `IRIS_OLLAMA_MODEL`: default model when the settings file has no model.
 - `IRIS_GTK_HOME`: directory that holds `settings.json`, for tests.
-- `IRIS_UPDATE_BIN`: override the binary installed by **Install update**, for tests.
+- `IRIS_UPDATE_BIN`: override the binary installed by **Install update** or `--install-update`, for tests.
 - `IRIS_GTK_BACKEND=wayland`: use native Wayland instead of XWayland.
 - `IRIS_GTK_NO_TRAY=1`: do not start the StatusNotifierItem tray.
 - `IRIS_GTK_SKIP_SETUP=1`: skip the first-run setup wizard.
@@ -187,12 +191,12 @@ The `gtk/` crate has these modules:
 - `diff.rs` computes the word diff, changed-word count, and changed-word pairs.
 - `tones.rs` owns tone order, hidden tones, defaults, and per-app starting tones.
 - `shortcuts.rs` parses shortcuts and the TapCtrl trigger, installs GNOME custom shortcuts, and writes the embedded GNOME Shell extension.
-- `gnome-extension/` holds the Iris Quick Fix GNOME Shell extension (`extension.js`, `metadata.json`) that detects tap-twice Ctrl and writes the focused app id for Wayland.
+- `gnome-extension/` holds the Iris Quick Fix GNOME Shell extension (`extension.js`, `metadata.json`, pure `gesture.js`, and `gesture.test.mjs`) that detects tap-twice Ctrl and writes the focused app id for Wayland. Run the gesture tests with `gjs -m gtk/gnome-extension/gesture.test.mjs`; CI runs them too.
 - `accessibility.rs` reads and replaces focused text through AT-SPI over D-Bus, skips password fields and excluded apps, and checks that the field is unchanged before replacing.
 - `focus.rs` chooses AT-SPI, the X11 XTest fallback, or the clipboard fallback.
 - `clipboard.rs` reads, writes, and notifies through `wl-clipboard`, `xsel`, or `xclip`.
 - `tray.rs` provides the StatusNotifierItem menu through `ksni`.
-- `updates.rs` checks the fork's GitHub releases, verifies SHA-256 checksums, and atomically installs the Linux package.
+- `updates.rs` checks the fork's GitHub releases, verifies the Ed25519 signature against the embedded `RELEASE_PUBLIC_KEY`, verifies SHA-256 checksums, and atomically installs the Linux package.
 - `ollama.rs` calls `/api/tags`, `/api/version`, `/api/ps`, `/api/chat`, `/api/generate`, and `/api/pull`.
 - `settings.rs` reads and writes `settings.json` and the XDG autostart entry.
 - `window_state.rs` reads and restores the main-window rectangle, reads the extension's focused-app file, and reads the active X11 app through X11.
@@ -212,9 +216,9 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 - XTest synthetic keys do not work for XWayland apps under GNOME Wayland; XTest is only used on X11 sessions. X11 XTest cannot tell a password field from a normal field, so keep password managers in **Settings › Apps** on X11 sessions without accessibility.
 - Tap-twice Ctrl and native Wayland focused-app detection need the Iris Quick Fix GNOME Shell extension (GNOME Shell 45–51). Without it, per-app tones and excluded apps match X11/XWayland window classes and AT-SPI application names.
 - Per-app tones and excluded apps match app ids, window classes, or AT-SPI application names.
-- GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris-gtk --install-shortcuts`. Log out and back in if GNOME Shell does not pick up a newly installed extension yet.
+- GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris-gtk --install-shortcuts`. On GNOME Wayland the running Shell cannot load a freshly written extension; it is queued in `org.gnome.shell enabled-extensions`, so log out and back in once to activate tap-twice Ctrl and action the focused-app bridge. The gesture state machine is covered by `gjs` unit tests; live extension activation requires that re-login.
 - The GNOME top bar shows the tray icon only with an AppIndicator extension. The header **Menu** button always has the same actions.
-- The GTK app talks to an HTTP Ollama URL. Use the local default URL or a plain HTTP URL on your network.
+- The GTK app talks to an HTTP or HTTPS Ollama URL. HTTPS uses `ureq` with rustls and public root certificates; private or self-signed certificate authorities are not supported yet.
 - Input is limited to 6000 characters per check, matching upstream Iris.
-- Update checks and installs contact GitHub only when you ask (or launch with automatic checks on). Self-update needs a release with the matching Linux tarball and `.sha256` asset; otherwise it opens the release link.
+- Update checks and installs contact GitHub only when you ask (or launch with automatic checks on). Self-update needs a release with the matching Linux tarball, `.sig`, and `.sha256` assets; otherwise it shows the release link. The release workflow currently publishes x86_64 packages.
 - The selected Ollama model controls the quality of the fix, rewrite, explanation, translation, and word guide. Small models can make small or incorrect edits.

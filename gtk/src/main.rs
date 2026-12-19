@@ -40,6 +40,8 @@ Usage:
   iris-gtk --open                       Open or focus the Iris window
   iris-gtk --quick-fix                  Fix the focused text box or clipboard text with Ollama
   iris-gtk --install-shortcuts          Install the GNOME shortcuts and Iris Quick Fix extension
+  iris-gtk --check-update               Check GitHub for a newer Linux release
+  iris-gtk --install-update             Download, verify, and install the latest Linux release
   iris-gtk --check [TEXT] [options]     Check text with Ollama (reads stdin when TEXT is omitted or -)
   iris-gtk --lookup <word> [options]    Show definition, usage guide, and etymology for a word
   iris-gtk --list-models [options]      List installed Ollama models
@@ -52,7 +54,7 @@ Options:
   --model <name>       Ollama model (default: settings.json, then the first installed model)
   --ollama-url <url>   Ollama server (default: settings.json, then http://127.0.0.1:11434)
   --explain            With --check, explain each change and changed word
-  --json               Print machine-readable JSON for --check, --lookup, and --list-models
+  --json               Print machine-readable JSON for --check, --lookup, --list-models, and update commands
 
 Environment:
   OLLAMA_HOST          Default Ollama server when settings.json has no URL
@@ -64,6 +66,8 @@ struct Args {
 	open: bool,
 	quick_fix: bool,
 	install_shortcuts: bool,
+	check_update: bool,
+	install_update: bool,
 	check: Option<String>,
 	check_set: bool,
 	explain: bool,
@@ -83,6 +87,8 @@ fn parse_args() -> Result<Args, String> {
 		open: false,
 		quick_fix: false,
 		install_shortcuts: false,
+		check_update: false,
+		install_update: false,
 		check: None,
 		check_set: false,
 		explain: false,
@@ -103,6 +109,8 @@ fn parse_args() -> Result<Args, String> {
 			"--open" => args.open = true,
 			"--quick-fix" => args.quick_fix = true,
 			"--install-shortcuts" => args.install_shortcuts = true,
+			"--check-update" => args.check_update = true,
+			"--install-update" => args.install_update = true,
 			"--check" => {
 				args.check_set = true;
 				if iter.peek().is_some_and(|next| !next.starts_with("--")) {
@@ -310,6 +318,83 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 	Ok(ExitCode::SUCCESS)
 }
 
+fn update_asset_json(asset: Option<&updates::UpdateAsset>) -> serde_json::Value {
+	match asset {
+		Some(asset) => serde_json::json!({
+			"name": asset.name,
+			"url": asset.url,
+			"checksumUrl": asset.checksum_url,
+			"signatureUrl": asset.signature_url,
+		}),
+		None => serde_json::Value::Null,
+	}
+}
+
+fn run_update_cli(args: &Args) -> Result<ExitCode, String> {
+	if args.check_update && args.install_update {
+		return Err("Use either --check-update or --install-update, not both.".into());
+	}
+	let status = updates::check_for_update(env!("CARGO_PKG_VERSION")).map_err(|error| error.to_string())?;
+	let (current, latest, url, available) = match &status {
+		updates::UpdateStatus::UpToDate { current, latest, .. } => (current.as_str(), latest.as_str(), "", false),
+		updates::UpdateStatus::Available {
+			current, latest, url, ..
+		} => (current.as_str(), latest.as_str(), url.as_str(), true),
+	};
+	let asset = match &status {
+		updates::UpdateStatus::UpToDate { asset, .. } | updates::UpdateStatus::Available { asset, .. } => asset.clone(),
+	};
+	if args.check_update {
+		if args.json {
+			let value = serde_json::json!({
+				"ok": true,
+				"upToDate": !available,
+				"current": current,
+				"latest": latest,
+				"url": url,
+				"asset": update_asset_json(asset.as_ref()),
+			});
+			println!(
+				"{}",
+				serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
+			);
+		} else if available {
+			println!("Iris {latest} is available (you have {current}).");
+			if !url.is_empty() {
+				println!("Release: {url}");
+			}
+			if let Some(asset) = &asset {
+				println!("Linux package: {}", asset.url);
+			}
+		} else {
+			println!("Iris {latest} is up to date (you have {current}).");
+		}
+		return Ok(ExitCode::SUCCESS);
+	}
+	let asset = asset.ok_or_else(|| {
+		format!(
+			"The latest release ({latest}) has no Linux package for {}.",
+			std::env::consts::ARCH
+		)
+	})?;
+	let path = updates::install_update(&asset).map_err(|error| error.to_string())?;
+	if args.json {
+		let value = serde_json::json!({
+			"ok": true,
+			"installed": true,
+			"version": latest,
+			"path": path,
+		});
+		println!(
+			"{}",
+			serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
+		);
+	} else {
+		println!("Installed Iris {latest} at {}", path.display());
+	}
+	Ok(ExitCode::SUCCESS)
+}
+
 pub(crate) struct QuickFixOutcome {
 	pub message: String,
 	pub text: String,
@@ -424,6 +509,15 @@ fn main() -> ExitCode {
 			return ExitCode::from(2);
 		}
 	};
+	if args.check_update || args.install_update {
+		return match run_update_cli(&args) {
+			Ok(code) => code,
+			Err(error) => {
+				eprintln!("iris-gtk: {error}");
+				ExitCode::from(1)
+			}
+		};
+	}
 	if args.install_shortcuts {
 		let settings = Settings::load();
 		return match crate::shortcuts::install_gnome_shortcuts(&settings) {

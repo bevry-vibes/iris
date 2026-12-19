@@ -4,14 +4,23 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+/// Ed25519 public key for release signatures. The private key lives only in the repository secret
+/// `IRIS_RELEASE_SIGNING_KEY`; see `gtk/assets/iris-release-public.pem`.
+pub const RELEASE_PUBLIC_KEY: [u8; 32] = [
+	0x5b, 0x37, 0x56, 0xb0, 0x91, 0xd3, 0x57, 0x3e, 0x3f, 0x6c, 0x37, 0x80, 0xa0, 0x66, 0xd5, 0x80, 0xcd, 0x94, 0xc1,
+	0x34, 0x79, 0xf1, 0x0e, 0x74, 0x3c, 0x5d, 0xa2, 0x40, 0xa1, 0x06, 0x68, 0x06,
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateAsset {
 	pub name: String,
 	pub url: String,
 	pub checksum_url: Option<String>,
+	pub signature_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +28,7 @@ pub enum UpdateStatus {
 	UpToDate {
 		current: String,
 		latest: String,
+		asset: Option<UpdateAsset>,
 	},
 	Available {
 		current: String,
@@ -78,10 +88,16 @@ fn parse_asset(value: &Value, arch: &str) -> Option<UpdateAsset> {
 		.and_then(|entry| entry.get("browser_download_url"))
 		.and_then(Value::as_str)
 		.map(str::to_string);
+	let signature_name = format!("{expected}.sig");
+	let signature_url = find(&signature_name)
+		.and_then(|entry| entry.get("browser_download_url"))
+		.and_then(Value::as_str)
+		.map(str::to_string);
 	Some(UpdateAsset {
 		name: expected,
 		url,
 		checksum_url,
+		signature_url,
 	})
 }
 
@@ -94,18 +110,20 @@ pub fn parse_release_for_arch(current: &str, arch: &str, json: &str) -> Result<U
 	let latest = tag.trim().trim_start_matches('v').to_string();
 	let url = value.get("html_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
 	let notes = value.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
+	let asset = parse_asset(&value, arch);
 	if is_newer(&latest, current) {
 		Ok(UpdateStatus::Available {
 			current: current.to_string(),
 			latest,
 			url,
 			notes,
-			asset: parse_asset(&value, arch),
+			asset,
 		})
 	} else {
 		Ok(UpdateStatus::UpToDate {
 			current: current.to_string(),
 			latest,
+			asset,
 		})
 	}
 }
@@ -149,6 +167,20 @@ fn sha256_hex(path: &Path) -> Result<String, String> {
 	let mut hasher = Sha256::new();
 	hasher.update(&bytes);
 	Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub fn verify_signature_with_key(archive: &Path, signature_file: &Path, public_key: &[u8; 32]) -> Result<(), String> {
+	let bytes = std::fs::read(archive).map_err(|error| format!("Cannot read {}: {error}", archive.display()))?;
+	let signature_bytes = std::fs::read(signature_file)
+		.map_err(|error| format!("Cannot read signature {}: {error}", signature_file.display()))?;
+	let signature_array: [u8; 64] = signature_bytes
+		.as_slice()
+		.try_into()
+		.map_err(|_| "The update signature has an invalid length.".to_string())?;
+	let signature = Signature::from_bytes(&signature_array);
+	let key = VerifyingKey::from_bytes(public_key).map_err(|error| format!("Invalid release public key: {error}"))?;
+	key.verify_strict(&bytes, &signature)
+		.map_err(|_| "The update signature is invalid.".to_string())
 }
 
 pub fn verify_checksum(archive: &Path, checksum_file: &Path) -> Result<(), String> {
@@ -274,18 +306,27 @@ fn update_binary_path() -> PathBuf {
 	home.join(".local/bin/iris-gtk")
 }
 
-/// Downloads the release archive and checksum, verifies them, and installs `iris-gtk` into
-/// `$HOME/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`).
+/// Downloads the release archive, signature, and checksum, verifies them, and installs `iris-gtk`
+/// into `$HOME/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`).
 pub fn install_update(asset: &UpdateAsset) -> Result<PathBuf, String> {
 	let Some(checksum_url) = asset.checksum_url.as_deref() else {
 		return Err("The release has no checksum file for this download. Use the release page instead.".into());
 	};
+	let Some(signature_url) = asset.signature_url.as_deref() else {
+		return Err("The release has no signature file for this download. Use the release page instead.".into());
+	};
 	let target = update_binary_path();
-	install_update_to(asset, checksum_url, &target)?;
+	install_update_to(asset, checksum_url, signature_url, &target, &RELEASE_PUBLIC_KEY)?;
 	Ok(target)
 }
 
-fn install_update_to(asset: &UpdateAsset, checksum_url: &str, target_binary: &Path) -> Result<(), String> {
+fn install_update_to(
+	asset: &UpdateAsset,
+	checksum_url: &str,
+	signature_url: &str,
+	target_binary: &Path,
+	public_key: &[u8; 32],
+) -> Result<(), String> {
 	let dir = std::env::temp_dir().join(format!(
 		"iris-update-download-{}-{}",
 		std::process::id(),
@@ -299,8 +340,11 @@ fn install_update_to(asset: &UpdateAsset, checksum_url: &str, target_binary: &Pa
 	let result = (|| {
 		let archive = dir.join(&asset.name);
 		let checksum = dir.join(format!("{}.sha256", asset.name));
+		let signature = dir.join(format!("{}.sig", asset.name));
 		download(&asset.url, &archive)?;
 		download(checksum_url, &checksum)?;
+		download(signature_url, &signature)?;
+		verify_signature_with_key(&archive, &signature, public_key)?;
 		install_archive(&archive, Some(&checksum), target_binary)
 	})();
 	let _ = std::fs::remove_dir_all(&dir);
@@ -310,6 +354,7 @@ fn install_update_to(asset: &UpdateAsset, checksum_url: &str, target_binary: &Pa
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use ed25519_dalek::{Signer, SigningKey};
 
 	#[test]
 	fn compares_versions() {
@@ -337,7 +382,8 @@ mod tests {
 			parse_release("0.1.0", same).unwrap(),
 			UpdateStatus::UpToDate {
 				current: "0.1.0".into(),
-				latest: "0.1.0".into()
+				latest: "0.1.0".into(),
+				asset: None,
 			}
 		);
 	}
@@ -351,7 +397,8 @@ mod tests {
 			"assets":[
 				{"name":"Iris.zip","browser_download_url":"https://example.test/Iris.zip"},
 				{"name":"iris-gtk-linux-x86_64.tar.gz","browser_download_url":"https://example.test/iris-gtk-linux-x86_64.tar.gz"},
-				{"name":"iris-gtk-linux-x86_64.tar.gz.sha256","browser_download_url":"https://example.test/iris-gtk-linux-x86_64.tar.gz.sha256"}
+				{"name":"iris-gtk-linux-x86_64.tar.gz.sha256","browser_download_url":"https://example.test/iris-gtk-linux-x86_64.tar.gz.sha256"},
+				{"name":"iris-gtk-linux-x86_64.tar.gz.sig","browser_download_url":"https://example.test/iris-gtk-linux-x86_64.tar.gz.sig"}
 			]
 		}"#;
 		let status = parse_release_for_arch("0.1.0", "x86_64", json).unwrap();
@@ -364,6 +411,10 @@ mod tests {
 		assert_eq!(
 			asset.checksum_url.as_deref(),
 			Some("https://example.test/iris-gtk-linux-x86_64.tar.gz.sha256")
+		);
+		assert_eq!(
+			asset.signature_url.as_deref(),
+			Some("https://example.test/iris-gtk-linux-x86_64.tar.gz.sig")
 		);
 		let UpdateStatus::Available { asset: other, .. } = parse_release_for_arch("0.1.0", "aarch64", json).unwrap()
 		else {
@@ -453,15 +504,51 @@ mod tests {
 		let digest = sha256_hex(&archive).unwrap();
 		let checksum = base.join("iris-gtk-linux-x86_64.tar.gz.sha256");
 		std::fs::write(&checksum, format!("{digest}  iris-gtk-linux-x86_64.tar.gz\n")).unwrap();
+		let signing = SigningKey::from_bytes(&[7u8; 32]);
+		let public_key = signing.verifying_key().to_bytes();
+		let signature = base.join("iris-gtk-linux-x86_64.tar.gz.sig");
+		let signed_bytes = signing.sign(&std::fs::read(&archive).unwrap());
+		std::fs::write(&signature, signed_bytes.to_bytes()).unwrap();
 		let asset = UpdateAsset {
 			name: "iris-gtk-linux-x86_64.tar.gz".into(),
 			url: format!("file://{}", archive.display()),
 			checksum_url: Some(format!("file://{}", checksum.display())),
+			signature_url: Some(format!("file://{}", signature.display())),
 		};
 		let target = base.join("bin/iris-gtk");
-		install_update_to(&asset, asset.checksum_url.as_deref().unwrap(), &target).unwrap();
+		install_update_to(
+			&asset,
+			asset.checksum_url.as_deref().unwrap(),
+			asset.signature_url.as_deref().unwrap(),
+			&target,
+			&public_key,
+		)
+		.unwrap();
 		let installed = std::fs::read(&target).unwrap();
 		assert!(installed.starts_with(b"\x7fELF"));
+
+		// A different key must refuse the same archive and leave the target untouched.
+		let bad_sig = base.join("iris-gtk-linux-x86_64.tar.gz.badsig");
+		let wrong_key = SigningKey::from_bytes(&[9u8; 32]);
+		std::fs::write(&bad_sig, wrong_key.sign(&std::fs::read(&archive).unwrap()).to_bytes()).unwrap();
+		let bad_target = base.join("bin/iris-gtk-untrusted");
+		assert!(
+			install_update_to(
+				&asset,
+				asset.checksum_url.as_deref().unwrap(),
+				&format!("file://{}", bad_sig.display()),
+				&bad_target,
+				&public_key,
+			)
+			.is_err()
+		);
+		assert!(!bad_target.exists());
 		let _ = std::fs::remove_dir_all(&base);
+	}
+
+	#[test]
+	fn verifies_the_embedded_release_public_key() {
+		assert!(VerifyingKey::from_bytes(&RELEASE_PUBLIC_KEY).is_ok());
+		assert!(RELEASE_PUBLIC_KEY != [0u8; 32]);
 	}
 }

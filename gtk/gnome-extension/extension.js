@@ -10,17 +10,10 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const TAP_MAX_HOLD_MS = 300;
-const TAP_MAX_GAP_MS = 400;
-const CONTROL_L = 0xffe3;
-const CONTROL_R = 0xffe4;
+import { GestureDetector, isControlKey } from './gesture.js';
 
 function now_ms() {
     return GLib.get_monotonic_time() / 1000;
-}
-
-function isControl(key) {
-    return key === CONTROL_L || key === CONTROL_R;
 }
 
 function focusDirectory() {
@@ -56,11 +49,7 @@ function runQuickFix() {
 
 export default class IrisQuickFixExtension extends Extension {
     enable() {
-        this._downKey = null;
-        this._downAt = 0;
-        this._dirty = false;
-        this._lastTapKey = null;
-        this._lastTapUp = 0;
+        this._gesture = new GestureDetector();
         this._otherKeys = new Set();
         this._stageId = global.stage.connect('captured-event', (_stage, event) => this._onEvent(event));
         this._focusId = global.display.connect('notify::focus-window', () => this._writeFocus());
@@ -76,6 +65,8 @@ export default class IrisQuickFixExtension extends Extension {
             global.display.disconnect(this._focusId);
             this._focusId = 0;
         }
+        this._gesture = null;
+        this._otherKeys = null;
         try {
             Gio.File.new_for_path(focusPath()).delete(null);
         } catch (_error) {
@@ -94,15 +85,12 @@ export default class IrisQuickFixExtension extends Extension {
 
     _onKeyPress(event) {
         const key = event.keyval();
-        if (!isControl(key)) {
+        const now = now_ms();
+        if (!isControlKey(key)) {
             this._otherKeys.add(key);
-            this._dirty = true;
-            this._lastTapKey = null;
+            this._gesture.keyDown(key, false, true, now);
             return;
         }
-        // Auto-repeat of the held Control key does not cancel a tap.
-        if (this._downKey === key)
-            return;
         const state = event.get_state();
         const otherMods =
             Clutter.ModifierType.SHIFT_MASK |
@@ -111,43 +99,17 @@ export default class IrisQuickFixExtension extends Extension {
             Clutter.ModifierType.SUPER_MASK |
             Clutter.ModifierType.META_MASK |
             Clutter.ModifierType.HYPER_MASK;
-        if (this._downKey !== null || this._otherKeys.size > 0 || (state & otherMods) !== 0) {
-            this._dirty = true;
-            this._lastTapKey = null;
-            this._downKey = key;
-            this._downAt = now_ms();
-            return;
-        }
-        this._downKey = key;
-        this._downAt = now_ms();
-        this._dirty = false;
+        this._gesture.keyDown(key, (state & otherMods) !== 0, this._otherKeys.size > 0, now);
     }
 
     _onKeyRelease(event) {
         const key = event.keyval();
-        if (!isControl(key)) {
+        if (!isControlKey(key)) {
             this._otherKeys.delete(key);
             return;
         }
-        if (this._downKey !== key)
-            return;
-        const now = now_ms();
-        const held = now - this._downAt;
-        const clean = !this._dirty && held <= TAP_MAX_HOLD_MS;
-        this._downKey = null;
-        this._dirty = false;
-        if (!clean) {
-            this._lastTapKey = null;
-            return;
-        }
-        if (this._lastTapKey === key && now - this._lastTapUp <= TAP_MAX_GAP_MS) {
-            this._lastTapKey = null;
-            if (tapTriggerEnabled())
-                runQuickFix();
-        } else {
-            this._lastTapKey = key;
-            this._lastTapUp = now;
-        }
+        if (this._gesture.keyUp(key, now_ms()) && tapTriggerEnabled())
+            runQuickFix();
     }
 
     _writeFocus() {

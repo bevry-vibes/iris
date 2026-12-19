@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Fedora build dependencies
-        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip
+        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip gjs
       - name: Install Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -36,6 +36,8 @@ jobs:
       - name: Run GTK tests
         working-directory: gtk
         run: cargo test --locked
+      - name: Run GNOME extension gesture tests
+        run: gjs -m gtk/gnome-extension/gesture.test.mjs
       - name: Build release binary and package
         run: scripts/build-linux-gtk.sh
       - name: Smoke test the binary without Ollama

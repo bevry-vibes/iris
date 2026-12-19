@@ -40,6 +40,7 @@ install -m 644 "$root/assets/icon.png" "$stage/com.bevry.iris-gtk.png"
 install -m 644 "$root/docs/linux-gtk.md" "$stage/LINUX.md"
 install -m 644 "$root/LICENSE" "$stage/LICENSE"
 install -m 644 "$root/LICENSE.md" "$stage/LICENSE.md"
+install -m 644 "$root/gtk/assets/iris-release-public.pem" "$stage/iris-release-public.pem"
 
 tar -C "$root/dist" -czf "$root/dist/iris-gtk-linux-$arch.tar.gz" "iris-gtk-linux-$arch"
 (cd "$root/dist" && sha256sum "iris-gtk-linux-$arch.tar.gz" >"iris-gtk-linux-$arch.tar.gz.sha256")

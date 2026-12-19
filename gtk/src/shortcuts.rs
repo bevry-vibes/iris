@@ -9,6 +9,7 @@ use crate::settings::Settings;
 const EXTENSION_UUID: &str = "iris-quickfix@bevry.org";
 const EXTENSION_METADATA: &str = include_str!("../gnome-extension/metadata.json");
 const EXTENSION_JS: &str = include_str!("../gnome-extension/extension.js");
+const EXTENSION_GESTURE_JS: &str = include_str!("../gnome-extension/gesture.js");
 pub const TAP_CTRL: &str = "TapCtrl";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,14 +215,9 @@ fn run_gsettings(args: &[&str]) -> Result<String, String> {
 	Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-fn existing_custom_keybindings() -> Result<Vec<String>, String> {
-	let raw = run_gsettings(&[
-		"get",
-		"org.gnome.settings-daemon.plugins.media-keys",
-		"custom-keybindings",
-	])?;
+fn parse_string_list(raw: &str) -> Vec<String> {
 	let mut paths = Vec::new();
-	let mut rest = raw.as_str();
+	let mut rest = raw;
 	while let Some(start) = rest.find('\'') {
 		rest = &rest[start + 1..];
 		if let Some(end) = rest.find('\'') {
@@ -231,7 +227,16 @@ fn existing_custom_keybindings() -> Result<Vec<String>, String> {
 			break;
 		}
 	}
-	Ok(paths)
+	paths
+}
+
+fn existing_custom_keybindings() -> Result<Vec<String>, String> {
+	let raw = run_gsettings(&[
+		"get",
+		"org.gnome.settings-daemon.plugins.media-keys",
+		"custom-keybindings",
+	])?;
+	Ok(parse_string_list(&raw))
 }
 
 fn extension_dir() -> PathBuf {
@@ -251,6 +256,7 @@ fn install_extension_files() -> Result<PathBuf, String> {
 	};
 	write("metadata.json", EXTENSION_METADATA)?;
 	write("extension.js", EXTENSION_JS)?;
+	write("gesture.js", EXTENSION_GESTURE_JS)?;
 	Ok(dir)
 }
 
@@ -262,12 +268,40 @@ fn write_tap_marker(enabled: bool) -> Result<(), String> {
 	std::fs::write(&path, value).map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }
 
-fn try_enable_extension() -> bool {
-	Command::new("gnome-extensions")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtensionEnable {
+	Active,
+	Queued,
+	Failed,
+}
+
+fn try_enable_extension() -> ExtensionEnable {
+	let enabled = Command::new("gnome-extensions")
 		.args(["enable", EXTENSION_UUID])
 		.output()
 		.map(|output| output.status.success())
-		.unwrap_or(false)
+		.unwrap_or(false);
+	if enabled {
+		return ExtensionEnable::Active;
+	}
+	// A newly installed extension is not known to a running GNOME Shell on Wayland until the
+	// next login. Queue it in enabled-extensions so the next session starts it automatically.
+	let Ok(raw) = run_gsettings(&["get", "org.gnome.shell", "enabled-extensions"]) else {
+		return ExtensionEnable::Failed;
+	};
+	let mut enabled_extensions = parse_string_list(&raw);
+	if !enabled_extensions.iter().any(|uuid| uuid == EXTENSION_UUID) {
+		enabled_extensions.push(EXTENSION_UUID.to_string());
+	}
+	let list = enabled_extensions
+		.iter()
+		.map(|uuid| format!("'{uuid}'"))
+		.collect::<Vec<_>>()
+		.join(", ");
+	match run_gsettings(&["set", "org.gnome.shell", "enabled-extensions", &format!("[{list}]")]) {
+		Ok(_) => ExtensionEnable::Queued,
+		Err(_) => ExtensionEnable::Failed,
+	}
 }
 
 /// Installs or updates the GNOME shortcuts and the Iris Quick Fix extension, then registers the
@@ -338,8 +372,14 @@ pub fn install_gnome_shortcuts(settings: &Settings) -> Result<String, String> {
 		quick_label,
 		extension_path.display()
 	);
-	if !extension_enabled {
-		message.push_str(" Log out and back in if the tap trigger does not fire yet.");
+	match extension_enabled {
+		ExtensionEnable::Active => {}
+		ExtensionEnable::Queued => {
+			message.push_str(" Log out and back in to activate the Iris Quick Fix extension and tap trigger.");
+		}
+		ExtensionEnable::Failed => {
+			message.push_str(" Log out and back in, then enable Iris Quick Fix in the Extensions app.");
+		}
 	}
 	Ok(message)
 }
@@ -386,9 +426,17 @@ mod tests {
 	}
 
 	#[test]
+	fn parses_gsettings_string_lists() {
+		assert_eq!(parse_string_list("@as []"), Vec::<String>::new());
+		assert_eq!(parse_string_list("['one', 'two']"), vec!["one", "two"]);
+		assert_eq!(parse_string_list("['/a/b/', '/c/']"), vec!["/a/b/", "/c/"]);
+	}
+
+	#[test]
 	fn embeds_a_valid_extension_metadata() {
 		let metadata: serde_json::Value = serde_json::from_str(EXTENSION_METADATA).unwrap();
 		assert_eq!(metadata["uuid"], EXTENSION_UUID);
 		assert!(EXTENSION_JS.contains("captured-event"));
+		assert!(EXTENSION_JS.contains("GestureDetector"));
 	}
 }

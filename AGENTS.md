@@ -39,5 +39,9 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 - Keep tone order, hidden tones, defaults, and per-app tones covered by the `tones` tests.
 - Keep direct focused-app Quick Fix on AT-SPI (`accessibility.rs`) with XTest only on X11 sessions and the clipboard fallback intact. Never read password fields or excluded apps.
 - Keep the GNOME Shell extension (`gtk/gnome-extension/`) embedded in `shortcuts.rs`, include GNOME 45 through 51 in `metadata.json`, and keep `TapCtrl` as the default Quick Fix shortcut with the one-time `shortcutVersion` migration.
-- Keep self-update downloads verified against the release `.sha256` asset before replacing `~/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`).
-- Keep release assets named `iris-gtk-linux-<arch>.tar.gz` with a matching `.tar.gz.sha256` file; `.github/workflows/release.yml` publishes them on `v*` tags.
+- Keep self-update downloads verified against both the release `.sig` (Ed25519) and `.sha256` assets before replacing `~/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`).
+- `RELEASE_PUBLIC_KEY` in `gtk/src/updates.rs` must match `gtk/assets/iris-release-public.pem`. The private signing key lives only in the repository secret `IRIS_RELEASE_SIGNING_KEY`; never commit or print it.
+- Keep release assets named `iris-gtk-linux-<arch>.tar.gz` with matching `.tar.gz.sha256` and `.tar.gz.sig` files; `.github/workflows/release.yml` signs and publishes them on `v*` tags.
+- Keep Ollama TLS support through `ureq`'s rustls-backed `tls` feature; do not drop HTTPS or add a system OpenSSL build dependency.
+- Run `gjs -m gtk/gnome-extension/gesture.test.mjs` when changing `gtk/gnome-extension/`; CI installs `gjs` for it.
+- On GNOME Shell, when `gnome-extensions enable` fails for a freshly copied extension, queue its UUID in `org.gnome.shell enabled-extensions` and tell the user to log out and back in.
