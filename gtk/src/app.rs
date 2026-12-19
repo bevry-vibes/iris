@@ -97,8 +97,36 @@ fn escape_markup(s: &str) -> String {
 }
 
 fn diff_markup(segments: &[Seg]) -> String {
+	fn kind(seg: &Seg) -> u8 {
+		match seg {
+			Seg::Same(_) => 0,
+			Seg::Removed(_) => 1,
+			Seg::Added(_) => 2,
+		}
+	}
+	fn text(seg: &Seg) -> &str {
+		match seg {
+			Seg::Same(s) | Seg::Removed(s) | Seg::Added(s) => s,
+		}
+	}
 	let mut out = String::new();
+	let mut previous_kind: Option<u8> = None;
+	let mut previous_whitespace = true;
 	for seg in segments {
+		let kind = kind(seg);
+		let raw = text(seg);
+		let starts_whitespace = raw.chars().next().is_some_and(char::is_whitespace);
+		let starts_closing_punctuation = raw.chars().next().is_some_and(|c| ".,!?;:)]}".contains(c));
+		if previous_kind.is_some_and(|previous| previous != kind)
+			&& !raw.is_empty()
+			&& !previous_whitespace
+			&& !starts_whitespace
+			&& !starts_closing_punctuation
+		{
+			// Pango spans have no horizontal margin; an explicit separator gives strikethrough,
+			// normal, and added runs room to breathe.
+			out.push(' ');
+		}
 		match seg {
 			Seg::Same(s) => out.push_str(&escape_markup(s)),
 			Seg::Removed(s) => out.push_str(&format!(
@@ -110,8 +138,42 @@ fn diff_markup(segments: &[Seg]) -> String {
 				escape_markup(s)
 			)),
 		}
+		previous_kind = Some(kind);
+		previous_whitespace = raw.chars().last().is_some_and(char::is_whitespace);
 	}
 	out
+}
+
+fn selected_char_range(text: &str, start: i32, end: i32) -> Option<String> {
+	if start < 0 || end <= start {
+		return None;
+	}
+	let chars: Vec<char> = text.chars().collect();
+	let start = start as usize;
+	let end = (end as usize).min(chars.len());
+	if start >= end {
+		return None;
+	}
+	let selected: String = chars[start..end].iter().collect();
+	let trimmed = selected.trim();
+	if trimmed.is_empty() {
+		None
+	} else {
+		Some(trimmed.to_string())
+	}
+}
+
+fn result_selection(label: &Label) -> Option<String> {
+	let (start, end) = label.selection_bounds()?;
+	let text = label.text();
+	selected_char_range(text.as_str(), start, end)
+}
+
+fn input_selection(input: &TextView) -> Option<String> {
+	let buffer = input.buffer();
+	let (start, end) = buffer.selection_bounds()?;
+	let selected = buffer.text(&start, &end, false).trim().to_string();
+	if selected.is_empty() { None } else { Some(selected) }
 }
 
 fn text_of(view: &TextView) -> String {
@@ -486,7 +548,7 @@ fn dialog_label() -> Label {
 	label
 }
 
-fn open_explain_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>) {
+fn open_explain_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>, result_label: &Label, input: &TextView) {
 	let Some(result) = shared.state.borrow().result.clone() else {
 		return;
 	};
@@ -496,6 +558,7 @@ fn open_explain_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>) {
 	let Ok((client, settings)) = dialog_settings_client(shared) else {
 		return;
 	};
+	let focus = result_selection(result_label).or_else(|| input_selection(input));
 	let window = dialog_window(parent, "Explain changes", 680, 560);
 	let root = GtkBox::new(Orientation::Vertical, 10);
 	root.set_margin_top(14);
@@ -552,12 +615,13 @@ fn open_explain_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>) {
 		let cancel = cancel.clone();
 		std::thread::spawn(move || {
 			let changes = result.changes();
-			let outcome = checker::explain_changes(
+			let outcome = checker::explain_changes_in_context(
 				&client,
 				&settings,
 				&result.original,
 				&result.text,
 				&changes,
+				focus.as_deref(),
 				Some(cancel.as_ref()),
 				move |partial| {
 					let _ = tx_partial.send(DialogEvent::Partial(1, partial.to_string()));
@@ -614,16 +678,8 @@ fn open_explain_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>) {
 	window.present();
 }
 
-fn open_word_guide_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>, input: &TextView) {
-	let initial = {
-		let buffer = input.buffer();
-		if let Some((start, end)) = buffer.selection_bounds() {
-			let text = buffer.text(&start, &end, false).trim().to_string();
-			if text.is_empty() { None } else { Some(text) }
-		} else {
-			None
-		}
-	};
+fn open_word_guide_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>, input: &TextView, result_label: &Label) {
+	let initial = result_selection(result_label).or_else(|| input_selection(input));
 	let window = dialog_window(parent, "Word guide", 680, 620);
 	let root = GtkBox::new(Orientation::Vertical, 10);
 	root.set_margin_top(14);
@@ -1615,11 +1671,13 @@ pub fn build_ui(app: &Application) {
 			retry_button.set_sensitive(false);
 		});
 	}
-	// Explain changes.
+	// Explain changes, focusing on a selection in the result when there is one.
 	{
 		let parent = window.clone();
 		let shared = shared.clone();
 		let status_label = status_label.clone();
+		let result_label = result_label.clone();
+		let input = input.clone();
 		explain_button.connect_clicked(move |_| {
 			let has_changes = shared
 				.state
@@ -1635,16 +1693,17 @@ pub fn build_ui(app: &Application) {
 				);
 				return;
 			}
-			open_explain_dialog(&parent, &shared);
+			open_explain_dialog(&parent, &shared, &result_label, &input);
 		});
 	}
-	// Word guide.
+	// Word guide, preferring a word selected in the result.
 	{
 		let parent = window.clone();
 		let shared = shared.clone();
 		let input = input.clone();
+		let result_label = result_label.clone();
 		guide_button.connect_clicked(move |_| {
-			open_word_guide_dialog(&parent, &shared, &input);
+			open_word_guide_dialog(&parent, &shared, &input, &result_label);
 		});
 	}
 	// Settings.
@@ -1816,5 +1875,39 @@ mod tests {
 		assert_eq!(replace_char_range("héllo wörld", 1, 6, "i"), "hiwörld");
 		assert_eq!(char_range(text, 5, 2), None);
 		assert_eq!(replace_char_range(text, 50, 60, "!"), format!("{text}!"));
+	}
+
+	#[test]
+	fn reads_character_selections_for_word_guide_and_explain() {
+		assert_eq!(selected_char_range("héllo wörld", 1, 6).as_deref(), Some("éllo"));
+		assert_eq!(selected_char_range("  word  ", 0, 8).as_deref(), Some("word"));
+		assert_eq!(selected_char_range("word", 3, 3), None);
+		assert_eq!(selected_char_range("word", -1, 2), None);
+		assert_eq!(selected_char_range("word", 1, 99).as_deref(), Some("ord"));
+	}
+
+	#[test]
+	fn diff_markup_puts_margins_between_styles() {
+		let markup = diff_markup(&[
+			Seg::Same("hey".into()),
+			Seg::Removed("i".into()),
+			Seg::Added("I".into()),
+			Seg::Same(" team".into()),
+		]);
+		assert_eq!(
+			markup,
+			"hey <span strikethrough=\"true\" foreground=\"#a8324a\">i</span> <span weight=\"bold\" foreground=\"#8a1c4a\" background=\"#ffd9e6\">I</span> team"
+		);
+		let no_double = diff_markup(&[
+			Seg::Removed("has".into()),
+			Seg::Same(" ".into()),
+			Seg::Added("have".into()),
+		]);
+		assert!(!no_double.contains("</span>  <span"));
+		assert!(no_double.starts_with("<span strikethrough"));
+		assert_eq!(
+			diff_markup(&[Seg::Removed("word".into()), Seg::Added(",".into())]),
+			"<span strikethrough=\"true\" foreground=\"#a8324a\">word</span><span weight=\"bold\" foreground=\"#8a1c4a\" background=\"#ffd9e6\">,</span>"
+		);
 	}
 }

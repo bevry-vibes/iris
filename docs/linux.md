@@ -91,10 +91,10 @@ Flatpak limits:
 - Add or paste text in the editor. Select part of the text first to check only that part; **Use** replaces the selection.
 - Select **Fix** or a tone: **Professional**, **Friendly**, **Shorter**, **Clearer**, **Funny**, or a custom tone.
 - Press **Fix and rewrite** or `Ctrl+Enter`. Press `Ctrl+R` to try again. Terse English requests such as `help me good english` are repaired to `Help me improve my English.`
-- Read the diff: removed words have a strike-through and added words are bold on pink.
+- Read the diff: removed words have a strike-through, added words are bold on pink, and extra spacing separates removed, normal, and added runs so replacements are easier to read.
 - Press **Copy** to copy the answer, or **Use** to put it in the editor.
-- Press **Explain** to see why each change was made and short word notes for the changed words. If the model claims an unlisted word was added or removed, Iris shows an exact change list from the diff instead of the hallucinated explanation.
-- Press **Word guide** to look up a word or phrase: its definition, usage guide, and etymology. Select a word in the editor first to look it up directly.
+- Press **Explain** to see why each change was made and short word notes for the changed words. If you select a sentence in the result first, the whole draft and result are still sent for context, but the request and deterministic fallback focus only on the selected sentence. If the model claims an unlisted word was added or removed, Iris shows an exact change list from the diff instead of the hallucinated explanation.
+- Press **Word guide** to look up a word or phrase: its definition, usage guide, and etymology. Select a word in the result first to look it up directly; otherwise a selection in the editor is used.
 - Press **Paste** to read text from the clipboard.
 - When the draft is mostly another language (Hindi, Hinglish, Devanagari, Spanish, and others), **Fix** translates it to English and shows the original underneath.
 - Press **Use** (after checking a selection, it replaces only that selection), then edit the text back. If you restore a word Iris changed, Iris asks **keep "word"?** and adds it to Words when you choose **Keep it**.

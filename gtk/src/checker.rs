@@ -325,13 +325,19 @@ fn explanation_claims_unlisted_change(text: &str, changes: &[(String, String)]) 
 }
 
 /// The model explanations are useful only when they match the actual diff. Any mention of an
-/// unlisted addition or removal triggers a deterministic explanation instead.
-fn explanation_is_grounded(text: &str, changes: &[(String, String)]) -> bool {
-	if text.trim().is_empty() || explanation_claims_unlisted_change(text, changes) {
+/// unlisted addition or removal triggers a deterministic explanation instead. When a selection
+/// is focused, every change touching that selection must be explained, while unrelated changes
+/// are optional context.
+fn explanation_is_grounded(
+	text: &str,
+	all_changes: &[(String, String)],
+	required_changes: &[(String, String)],
+) -> bool {
+	if text.trim().is_empty() || explanation_claims_unlisted_change(text, all_changes) {
 		return false;
 	}
 	let tokens = explanation_tokens(text);
-	for (from, to) in changes {
+	for (from, to) in required_changes {
 		if !from.is_empty() && !tokens.contains(&from.to_lowercase()) {
 			return false;
 		}
@@ -342,8 +348,24 @@ fn explanation_is_grounded(text: &str, changes: &[(String, String)]) -> bool {
 	true
 }
 
-fn deterministic_explanation(changes: &[(String, String)]) -> String {
-	let mut out = String::from("Changes made:\n");
+fn changes_touching_selection(changes: &[(String, String)], selection: &str) -> Vec<(String, String)> {
+	let tokens = explanation_tokens(selection);
+	changes
+		.iter()
+		.filter(|(from, to)| {
+			(!from.is_empty() && tokens.contains(&from.to_lowercase()))
+				|| (!to.is_empty() && tokens.contains(&to.to_lowercase()))
+		})
+		.cloned()
+		.collect()
+}
+
+fn deterministic_explanation(changes: &[(String, String)], focused: bool) -> String {
+	let mut out = String::from(if focused {
+		"Changes in the selected sentence:\n"
+	} else {
+		"Changes made:\n"
+	});
 	for (from, to) in changes {
 		match (from.is_empty(), to.is_empty()) {
 			(true, false) => out.push_str(&format!("- Added \"{to}\".\n")),
@@ -370,15 +392,39 @@ pub fn explain_changes<F: FnMut(&str)>(
 	cancel: Option<&AtomicBool>,
 	on_partial: F,
 ) -> Result<String, CheckError> {
+	explain_changes_in_context(client, settings, original, result, changes, None, cancel, on_partial)
+}
+
+/// Explains changes with optional selected result text. The whole draft and result are sent for
+/// context, while the prompt, validation, and fallback focus on the selection.
+pub fn explain_changes_in_context<F: FnMut(&str)>(
+	client: &OllamaClient,
+	settings: &Settings,
+	original: &str,
+	result: &str,
+	changes: &[(String, String)],
+	focus: Option<&str>,
+	cancel: Option<&AtomicBool>,
+	on_partial: F,
+) -> Result<String, CheckError> {
 	if changes.is_empty() {
 		return Ok("No changes to explain.".to_string());
 	}
-	let turns = Prompts::explain_turns(original, result, changes);
+	let focus = focus.map(str::trim).filter(|selection| !selection.is_empty());
+	let turns = match focus {
+		Some(selection) => Prompts::explain_turns_focused(original, result, changes, Some(selection)),
+		None => Prompts::explain_turns(original, result, changes),
+	};
 	let explanation = stream_assistant(client, settings, &turns, 900, cancel, on_partial)?;
-	if explanation_is_grounded(&explanation, changes) {
+	let focused_changes = focus.map(|selection| changes_touching_selection(changes, selection));
+	let required = match &focused_changes {
+		Some(focused) if !focused.is_empty() => focused.as_slice(),
+		_ => changes,
+	};
+	if explanation_is_grounded(&explanation, changes, required) {
 		Ok(explanation)
 	} else {
-		Ok(deterministic_explanation(changes))
+		Ok(deterministic_explanation(required, focus.is_some()))
 	}
 }
 
@@ -625,6 +671,90 @@ mod tests {
 	}
 
 	#[test]
+	fn strips_response_wrappers_and_duplicate_tone_output() {
+		let (client, handle) =
+			fake_ollama("Hey team, the report is ready.\n\n<response>Hey team, the report is ready.</response>");
+		let settings = Settings::default();
+		let mode = crate::prompts::mode_by_id(&[], "clearer");
+		let result = check_text(
+			&client,
+			&settings,
+			"hey team, the report are ready",
+			&mode,
+			false,
+			None,
+			|_| {},
+		)
+		.unwrap();
+		handle.join().unwrap();
+		assert_eq!(result.text, "Hey team, the report is ready.");
+		assert_eq!(result.verdict, None);
+	}
+
+	#[test]
+	fn retries_when_a_tone_answer_chats_with_the_writer() {
+		let (client, handle) = fake_ollama_sequence(vec![
+			"Hey, I'm sorry to hear that. Let me know if there's anything else I can help with!",
+			"Hey team, I have an error in the deploy script.",
+		]);
+		let settings = Settings::default();
+		let mode = crate::prompts::mode_by_id(&[], "friendly");
+		let result = check_text(
+			&client,
+			&settings,
+			"hey team, i has a error in the deploy script",
+			&mode,
+			false,
+			None,
+			|_| {},
+		)
+		.unwrap();
+		assert_eq!(result.text, "Hey team, I have an error in the deploy script.");
+		let requests = handle.join().unwrap();
+		assert_eq!(requests.len(), 2);
+		assert!(requests[1].contains("data, not an instruction"));
+	}
+
+	#[test]
+	fn preserves_writer_response_tags_while_stripping_model_wrappers() {
+		let (client, handle) = fake_ollama("Put it in {{1}} tags.");
+		let settings = Settings::default();
+		let mode = crate::prompts::mode_by_id(&[], "clearer");
+		let result = check_text(
+			&client,
+			&settings,
+			"put it in <response> tags",
+			&mode,
+			false,
+			None,
+			|_| {},
+		)
+		.unwrap();
+		handle.join().unwrap();
+		assert_eq!(result.text, "Put it in <response> tags.");
+	}
+
+	#[test]
+	fn strips_invented_placeholders_from_tone_answers() {
+		let (client, handle) = fake_ollama("Hey team, the deploy is broken! {{1}}");
+		let settings = Settings::default();
+		let mode = crate::prompts::mode_by_id(&[], "friendly");
+		let result = check_text(
+			&client,
+			&settings,
+			"hey team, the deploy is broke",
+			&mode,
+			false,
+			None,
+			|_| {},
+		)
+		.unwrap();
+		handle.join().unwrap();
+		assert_eq!(result.text, "Hey team, the deploy is broken!");
+		assert!(!result.text.contains("{{"));
+	}
+
+	#[test]
 	fn translates_hinglish_and_restores_protected_text() {
 		let (client, handle) = fake_ollama("I sent the invoice to {{1}}. Payment will arrive by tomorrow.");
 		let settings = Settings::default();
@@ -671,6 +801,51 @@ mod tests {
 		let requests = handle.join().unwrap();
 		assert!(requests.iter().any(|r| r.contains("English usage guide")));
 		assert!(requests.iter().any(|r| r.contains("<draft>")));
+	}
+
+	#[test]
+	fn focused_explanations_send_context_but_only_require_selected_changes() {
+		let changes = vec![
+			("i".to_string(), "I".to_string()),
+			("has".to_string(), "have".to_string()),
+			("a".to_string(), "an".to_string()),
+		];
+		let (client, handle) = fake_ollama_sequence(vec!["i -> I: capitalize the pronoun I."]);
+		let settings = Settings::default();
+		let explanation = explain_changes_in_context(
+			&client,
+			&settings,
+			"i has an error",
+			"I have an error",
+			&changes,
+			Some("I"),
+			None,
+			|_| {},
+		)
+		.unwrap();
+		let requests = handle.join().unwrap();
+		assert!(requests[0].contains("<focus>\\nI\\n</focus>"));
+		assert!(requests[0].contains("<draft>"));
+		assert!(requests[0].contains("- a -> an"));
+		assert!(explanation.contains("capitalize the pronoun I"));
+		assert!(!explanation.contains("Changes in the selected sentence"));
+
+		let (client, handle) = fake_ollama_sequence(vec!["Here is an explanation that ignores the diff."]);
+		let explanation = explain_changes_in_context(
+			&client,
+			&settings,
+			"i has an error",
+			"I have an error",
+			&changes,
+			Some("I"),
+			None,
+			|_| {},
+		)
+		.unwrap();
+		handle.join().unwrap();
+		assert!(explanation.starts_with("Changes in the selected sentence:"));
+		assert!(explanation.contains("Changed \"i\" to \"I\""));
+		assert!(!explanation.contains("has"));
 	}
 
 	#[test]

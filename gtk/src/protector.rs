@@ -211,6 +211,108 @@ fn glossary_regex(glossary: &[String]) -> Option<Regex> {
 	Regex::new(&format!("(?:{alternation})")).ok()
 }
 
+/// Drops placeholder tokens the model invented that do not correspond to masked input spans.
+fn removing_unknown_placeholders(output: &str, masked: &Masked) -> String {
+	if !output.contains("{{") {
+		return output.to_string();
+	}
+	let mut marked = String::with_capacity(output.len());
+	let mut cursor = 0;
+	let mut removed = false;
+	for m in PLACEHOLDER_RE.find_iter(output) {
+		let Some(n) = parse_placeholder(m.as_str()) else {
+			continue;
+		};
+		if masked.shown.contains(&n) {
+			continue;
+		}
+		marked.push_str(&output[cursor..m.start()]);
+		marked.push('\u{1}');
+		cursor = m.end();
+		removed = true;
+	}
+	if !removed {
+		return output.to_string();
+	}
+	marked.push_str(&output[cursor..]);
+	let chars: Vec<char> = marked.chars().collect();
+	let mut out = String::with_capacity(marked.len());
+	let mut i = 0;
+	while i < chars.len() {
+		if chars[i] != '\u{1}' {
+			out.push(chars[i]);
+			i += 1;
+			continue;
+		}
+		while i < chars.len() && chars[i] == '\u{1}' {
+			i += 1;
+		}
+		let mut j = i;
+		while matches!(chars.get(j), Some(' ' | '\t')) {
+			j += 1;
+		}
+		let next = chars.get(j).copied();
+		let line_start = out.is_empty()
+			|| out
+				.rsplit('\n')
+				.next()
+				.is_some_and(|line| line.chars().all(|c| c == ' ' || c == '\t'));
+		match next {
+			None => {
+				while out.ends_with(' ') || out.ends_with('\t') {
+					out.pop();
+				}
+				if line_start && out.ends_with('\n') {
+					out.pop();
+					if out.ends_with('\r') {
+						out.pop();
+					}
+				}
+				i = j;
+			}
+			Some('\n') | Some('\r') => {
+				while out.ends_with(' ') || out.ends_with('\t') {
+					out.pop();
+				}
+				i = j;
+				if line_start {
+					if chars.get(i) == Some(&'\r') {
+						i += 1;
+					}
+					if chars.get(i) == Some(&'\n') {
+						i += 1;
+					}
+				}
+			}
+			Some(c) => {
+				if line_start {
+					while out.ends_with(' ') || out.ends_with('\t') {
+						out.pop();
+					}
+				}
+				if j > i || line_start {
+					i = j;
+					if !line_start
+						&& !matches!(out.chars().next_back(), Some(' ' | '\t' | '\n' | '\r'))
+						&& !".,!?;:".contains(c)
+					{
+						out.push(' ');
+					}
+				} else if out.ends_with(' ') || out.ends_with('\t') {
+					if ".,!?;:".contains(c) {
+						while out.ends_with(' ') || out.ends_with('\t') {
+							out.pop();
+						}
+					}
+				} else if out.chars().next_back().is_some_and(|p| p.is_alphanumeric()) && c.is_alphanumeric() {
+					out.push(' ');
+				}
+			}
+		}
+	}
+	out
+}
+
 pub struct Protector {
 	pub glossary: Vec<String>,
 }
@@ -275,6 +377,8 @@ impl Protector {
 	}
 
 	pub fn restore(&self, output: &str, masked: &Masked) -> Result<String, RestoreError> {
+		let cleaned = removing_unknown_placeholders(output, masked);
+		let output = cleaned.as_str();
 		if masked.originals.is_empty() {
 			return Ok(output.to_string());
 		}
@@ -326,10 +430,11 @@ impl Protector {
 
 	/// Restores placeholders that are present, for partial streamed text.
 	pub fn restoring_whats_there(&self, output: &str, masked: &Masked) -> String {
+		let cleaned = removing_unknown_placeholders(output, masked);
 		if masked.originals.is_empty() {
-			return output.to_string();
+			return cleaned;
 		}
-		substitute(output, &masked.originals, masked.originals.len(), Some(&masked.shown))
+		substitute(&cleaned, &masked.originals, masked.originals.len(), Some(&masked.shown))
 	}
 }
 
@@ -379,6 +484,25 @@ mod tests {
 		let p = Protector::new(&["Go".into()]);
 		let masked = p.mask("Google Go go", true);
 		assert_eq!(masked.text, "Google {{1}} go");
+	}
+
+	#[test]
+	fn strips_invented_placeholders() {
+		let p = Protector::new(&[]);
+		let masked = p.mask("hey team", true);
+		assert!(masked.originals.is_empty());
+		assert_eq!(
+			p.restore("Hey team, the deploy is broke! {{1}}", &masked).unwrap(),
+			"Hey team, the deploy is broke!"
+		);
+		assert_eq!(p.restore("{{1}}  \nHey team", &masked).unwrap(), "Hey team");
+		assert_eq!(p.restore("Hey team {{1}} there", &masked).unwrap(), "Hey team there");
+		let masked = p.mask("hey @alice", true);
+		assert_eq!(
+			p.restore("Hey {{1}}, extra {{2}} {{3}}", &masked).unwrap(),
+			"Hey @alice, extra"
+		);
+		assert_eq!(p.restoring_whats_there("{{1}} hi {{9}}", &masked), "@alice hi");
 	}
 
 	#[test]
