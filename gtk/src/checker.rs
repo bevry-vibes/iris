@@ -1,6 +1,7 @@
 //! The check pipeline: protect, generate with Ollama, restore, guard, and diff.
 
 use std::fmt;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -272,7 +273,94 @@ pub fn check_text<F: FnMut(&str)>(
 	Err(last_error)
 }
 
+fn explanation_tokens(text: &str) -> std::collections::HashSet<String> {
+	text.split(|c: char| !c.is_alphanumeric())
+		.filter(|token| !token.is_empty())
+		.map(|token| token.to_lowercase())
+		.collect()
+}
+
+fn explanation_claims_unlisted_change(text: &str, changes: &[(String, String)]) -> bool {
+	static REMOVED_AFTER: LazyLock<regex::Regex> = LazyLock::new(|| {
+		regex::Regex::new(r#"(?i)(?:removed|deleted|dropped|omitted)\s+["'“”‘’*`]*([a-z0-9]+)"#)
+			.expect("valid removal regex")
+	});
+	static REMOVED_BEFORE: LazyLock<regex::Regex> = LazyLock::new(|| {
+		regex::Regex::new(
+			r#"(?i)["'“”‘’*`]*([a-z0-9]+)["'“”‘’*`]*\s+(?:was|were|is|are|has been|had been|got|gets)?\s*(?:removed|deleted|dropped|omitted)"#,
+		)
+		.expect("valid removal-before regex")
+	});
+	static ADDED: LazyLock<regex::Regex> = LazyLock::new(|| {
+		regex::Regex::new(r#"(?i)(?:added|inserted)\s+["'“”‘’*`]*([a-z0-9]+)"#).expect("valid added regex")
+	});
+	let removed: std::collections::HashSet<String> = changes
+		.iter()
+		.filter(|(_, to)| to.is_empty())
+		.map(|(from, _)| from.to_lowercase())
+		.collect();
+	let added: std::collections::HashSet<String> = changes
+		.iter()
+		.filter(|(from, _)| from.is_empty())
+		.map(|(_, to)| to.to_lowercase())
+		.collect();
+	// Words that are merely common filler in claims like "removed a word" do not count as the
+	// changed word; only literal token claims are checked.
+	for capture in REMOVED_AFTER
+		.captures_iter(text)
+		.chain(REMOVED_BEFORE.captures_iter(text))
+	{
+		let word = capture.get(1).map(|m| m.as_str().to_lowercase()).unwrap_or_default();
+		if !word.is_empty() && !removed.contains(&word) {
+			return true;
+		}
+	}
+	for capture in ADDED.captures_iter(text) {
+		let word = capture.get(1).map(|m| m.as_str().to_lowercase()).unwrap_or_default();
+		if !word.is_empty() && !added.contains(&word) {
+			return true;
+		}
+	}
+	false
+}
+
+/// The model explanations are useful only when they match the actual diff. Any mention of an
+/// unlisted addition or removal triggers a deterministic explanation instead.
+fn explanation_is_grounded(text: &str, changes: &[(String, String)]) -> bool {
+	if text.trim().is_empty() || explanation_claims_unlisted_change(text, changes) {
+		return false;
+	}
+	let tokens = explanation_tokens(text);
+	for (from, to) in changes {
+		if !from.is_empty() && !tokens.contains(&from.to_lowercase()) {
+			return false;
+		}
+		if !to.is_empty() && !tokens.contains(&to.to_lowercase()) {
+			return false;
+		}
+	}
+	true
+}
+
+fn deterministic_explanation(changes: &[(String, String)]) -> String {
+	let mut out = String::from("Changes made:\n");
+	for (from, to) in changes {
+		match (from.is_empty(), to.is_empty()) {
+			(true, false) => out.push_str(&format!("- Added \"{to}\".\n")),
+			(false, true) => out.push_str(&format!("- Removed \"{from}\".\n")),
+			(false, false) if from.to_lowercase() == to.to_lowercase() && from != to => {
+				out.push_str(&format!("- Changed \"{from}\" to \"{to}\" for capitalization.\n"));
+			}
+			(false, false) => out.push_str(&format!("- Changed \"{from}\" to \"{to}\".\n")),
+			(true, true) => {}
+		}
+	}
+	out.push_str("\nUse Word guide on a changed word for definitions, usage, and etymology.");
+	out
+}
+
 /// Asks Ollama to explain the changes between the draft and the result, including word usage notes.
+/// Falls back to an exact deterministic change list when the model invents changes.
 pub fn explain_changes<F: FnMut(&str)>(
 	client: &OllamaClient,
 	settings: &Settings,
@@ -286,7 +374,12 @@ pub fn explain_changes<F: FnMut(&str)>(
 		return Ok("No changes to explain.".to_string());
 	}
 	let turns = Prompts::explain_turns(original, result, changes);
-	stream_assistant(client, settings, &turns, 900, cancel, on_partial)
+	let explanation = stream_assistant(client, settings, &turns, 900, cancel, on_partial)?;
+	if explanation_is_grounded(&explanation, changes) {
+		Ok(explanation)
+	} else {
+		Ok(deterministic_explanation(changes))
+	}
 }
 
 /// Asks Ollama for a definition, usage guide, and etymology of a word or phrase.
@@ -546,6 +639,57 @@ mod tests {
 		let requests = handle.join().unwrap();
 		assert!(requests.iter().any(|r| r.contains("English usage guide")));
 		assert!(requests.iter().any(|r| r.contains("<draft>")));
+	}
+
+	#[test]
+	fn replaces_ungrounded_explanations_with_the_exact_diff() {
+		let changes = vec![
+			("help".to_string(), "Help".to_string()),
+			(String::new(), "with".to_string()),
+			("english".to_string(), "English".to_string()),
+		];
+		let (client, handle) = fake_ollama_sequence(vec![
+			"1. \"help\" was changed to \"Help\". This is a capitalization rule. The pronoun \"help\" is capitalized.\n2. \"good\" was removed as it's redundant.\n3. \"english\" was changed to \"English\".\nWord notes: help: Subject pronoun.",
+		]);
+		let settings = Settings::default();
+		let explanation = explain_changes(
+			&client,
+			&settings,
+			"help me good english",
+			"Help me with good English",
+			&changes,
+			None,
+			|_| {},
+		)
+		.unwrap();
+		handle.join().unwrap();
+		assert!(explanation.contains("Changed \"help\" to \"Help\" for capitalization."));
+		assert!(explanation.contains("Added \"with\"."));
+		assert!(explanation.contains("Changed \"english\" to \"English\" for capitalization."));
+		assert!(!explanation.contains("pronoun"));
+		assert!(!explanation.contains("removed"));
+		assert!(!explanation.contains("good"));
+	}
+
+	#[test]
+	fn rejects_incomplete_explanations_and_keeps_complete_ones() {
+		let changes = vec![
+			("i".to_string(), "I".to_string()),
+			("has".to_string(), "have".to_string()),
+		];
+		let settings = Settings::default();
+		let (client, handle) = fake_ollama_sequence(vec!["i was capitalized."]);
+		let explanation = explain_changes(&client, &settings, "i has", "I have", &changes, None, |_| {}).unwrap();
+		handle.join().unwrap();
+		assert!(explanation.contains("Changed \"i\" to \"I\" for capitalization."));
+		assert!(explanation.contains("Changed \"has\" to \"have\"."));
+
+		let (client, handle) = fake_ollama_sequence(vec![
+			"i -> I: capitalize the subject pronoun.\nhas -> have: subject-verb agreement.",
+		]);
+		let explanation = explain_changes(&client, &settings, "i has", "I have", &changes, None, |_| {}).unwrap();
+		handle.join().unwrap();
+		assert!(explanation.contains("capitalize the subject pronoun"));
 	}
 
 	#[test]

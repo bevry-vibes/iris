@@ -18,6 +18,8 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 7. **Self-update.** Match the Linux release tarball and SHA-256 asset, verify with `sha2`, unpack with `tar`, atomically replace the user-local binary, add **Install update** to Settings › Updates, and add the `v*` tag release workflow.
 8. **Remote HTTPS, signed releases, and extension checks.** Enable rustls HTTPS for remote Ollama URLs, sign release tarballs with Ed25519 in the tag workflow, verify the embedded public key in `updates.rs`, add `--check-update` and `--install-update` CLI commands, test the GNOME gesture state machine with `gjs`, and queue the extension in `org.gnome.shell enabled-extensions` when GNOME Shell cannot hot-load it.
 9. **Flatpak, aarch64, and Iris naming.** Rename the package, binary, CLI, desktop entry, app ID, Flatpak ID, env hooks, docs, and release assets from `iris-gtk` to `iris`; add the Flatpak manifest and vendored Cargo sources; extend the release workflow to build and sign x86_64 and aarch64 tarballs.
+10. **Custom TLS and UI smoke tests.** Add optional CA certificate and mTLS client certificate/key PEM paths in Settings, Setup, CLI, and rustls setup; add certificate fixtures and a Flatpak Cargo-sources generator; add `IRIS_EXIT_AFTER_MS` and `scripts/smoke-ui.sh` headless GTK tests under Xvfb in CI.
+11. **Ground model explanations in the diff.** Strengthen the explain prompt against invented grammar categories and unlisted word removals; validate that every listed change is named and no unlisted additions/removals are claimed, falling back to an exact deterministic change list.
 
 ## verification
 
@@ -33,5 +35,8 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 - The GNOME extension install queued `iris-quickfix@bevry.org` in `org.gnome.shell enabled-extensions` on GNOME 51 Wayland; activation awaits logout/login.
 - Flatpak manifest builds and bundles `com.bevry.iris`; installed Flatpak reports `iris 0.11.0`, reaches `--check-update`, rejects in-sandbox update/shortcut writes with clear host messages, and passes direct AT-SPI and clipboard Quick Fix tests.
 - The x86_64/aarch64 release matrix published `iris-linux-x86_64.tar.gz` and `iris-linux-aarch64.tar.gz` with `.sha256` and `.sig` assets on `v0.12.0`; both signatures and checksums verified, and `file` confirmed aarch64 ELF for the ARM asset.
+- Local Python TLS servers verified custom CA HTTPS and mTLS: `--list-models` with CA+client cert/key returned `fake-tls-model`, while missing CA or client cert failed with clear errors; the same mTLS/CA checks passed inside the Flatpak build.
+- `scripts/smoke-ui.sh` passed under Xvfb for main, Settings, and Setup with isolated `IRIS_HOME` and no GTK warnings or panics.
+- Live granite CLI on `help me good english --explain` shows the exact diff change list (help -> Help capitalization, added with, english -> English capitalization) instead of the model's invented pronoun/removal explanation; 75 unit tests pass.
 - Flatpak 0.12.0 rebuilt and installed as `com.bevry.iris`; `flatpak run --command=iris com.bevry.iris --version` reports `iris 0.12.0`, `--check-update` succeeds, and `--install-update`/`--install-shortcuts` explain host management.
 - Release workflow and Linux CI runs for `fdf034d` passed; the local launcher, icon, desktop entry, GNOME shortcut command, and autostart naming use `iris`/`com.bevry.iris`.

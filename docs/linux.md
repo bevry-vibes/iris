@@ -91,7 +91,7 @@ Flatpak limits:
 - Press **Fix and rewrite** or `Ctrl+Enter`. Press `Ctrl+R` to try again.
 - Read the diff: removed words have a strike-through and added words are bold on pink.
 - Press **Copy** to copy the answer, or **Use** to put it in the editor.
-- Press **Explain** to see why each change was made and short word notes for the changed words.
+- Press **Explain** to see why each change was made and short word notes for the changed words. If the model claims an unlisted word was added or removed, Iris shows an exact change list from the diff instead of the hallucinated explanation.
 - Press **Word guide** to look up a word or phrase: its definition, usage guide, and etymology. Select a word in the editor first to look it up directly.
 - Press **Paste** to read text from the clipboard.
 - When the draft is mostly another language (Hindi, Hinglish, Devanagari, Spanish, and others), **Fix** translates it to English and shows the original underneath.

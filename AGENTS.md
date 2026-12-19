@@ -31,6 +31,7 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 - Build the Fedora app with `scripts/build-linux.sh`. Run tests with `(cd gtk && cargo test --locked)`.
 - Send model requests only to the Ollama URL in the user's settings. Do not add cloud APIs, accounts, analytics, or telemetry.
 - Keep the prompts, protected-text rules, Fix guard, and word diff aligned with upstream `Sources/IrisCore`. Update tests with each rule change.
+- Keep explanation validation and the deterministic diff-change fallback covered by tests; model explanations must not claim unlisted word changes.
 - Store user settings in `~/.config/bevry-iris/settings.json` (or under `$XDG_CONFIG_HOME`). Do not commit local settings files.
 - Fedora build dependencies are `gtk4-devel`, `pkgconf-pkg-config`, and `gcc`. Document any new system package in `docs/linux.md`.
 - Keep the test hooks `IRIS_PREFILL`, `IRIS_AUTOCHECK`, `IRIS_HOME`, `IRIS_SKIP_SETUP`, `IRIS_OPEN_SETTINGS`, `IRIS_OPEN_SETUP`, `IRIS_NO_TRAY`, `IRIS_BACKEND`, and `IRIS_EXIT_AFTER_MS` stable for tests and screenshots.

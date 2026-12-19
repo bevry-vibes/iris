@@ -209,7 +209,7 @@ impl Prompts {
 		]
 	}
 
-	pub const EXPLAIN_SYSTEM: &'static str = "You are an English usage guide. Explain the changes Iris made from the draft to the result. For each change, give the grammar or usage reason in one or two plain sentences. Add short word notes for the important changed words: definition, usage guide, and etymology when useful. Be concise and accurate. Use plain text and do not invent changes.";
+	pub const EXPLAIN_SYSTEM: &'static str = "You are an English usage guide. Explain only the exact changes listed from the draft to the result. Every listed change happened, and no other word was added, removed, or changed. For each change, give the grammar or usage reason in one or two plain sentences; do not guess parts of speech, grammar categories, or etymology, and omit any detail you are unsure of. Add short word notes for changed words with definition, usage guide, and etymology only when known; never invent word history or grammatical labels. Be concise. Plain text only.";
 
 	pub fn explain_turns(original: &str, result: &str, changes: &[(String, String)]) -> Vec<PromptTurn> {
 		let mut lines = String::new();
@@ -222,7 +222,7 @@ impl Prompts {
 			}
 		}
 		let user = format!(
-			"Draft:\n<draft>\n{original}\n</draft>\n\nResult:\n<result>\n{result}\n</result>\n\nChanges:\n{lines}\nExplain these changes and give short usage notes for the changed words.",
+			"Draft:\n<draft>\n{original}\n</draft>\n\nResult:\n<result>\n{result}\n</result>\n\nChanges (only these happened):\n{lines}\nExplain each listed change and give short usage notes for the changed words. Do not claim any other word was added, removed, or changed.",
 		);
 		vec![PromptTurn::system(Self::EXPLAIN_SYSTEM), PromptTurn::user(user)]
 	}
