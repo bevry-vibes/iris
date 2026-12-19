@@ -536,3 +536,56 @@ Tests: **75 passed, 0 failed**.
   - Release: https://github.com/bevry-vibes/iris/actions/runs/50484842441
 
 Remaining documented limits are native Wayland apps that expose no AT-SPI text interface, and broader visual/live interaction UI coverage across GNOME versions.
+
+---
+
+# response: Iris release v0.13.2 documentation updates
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e456999001H2V52Gpb9O7SXZ", "time": "2026-12-19T12:27:23.433Z" }
+```
+
+Implemented both requested improvements and released **v0.13.2**.
+
+### Better Fix result for terse English requests
+- Added a deterministic repair in `fix_guard.rs` for short requests like `help me good english` and `make me better english`.
+- Updated the Fix prompt with the natural-request example and changed model placeholders/docs guidance to `qwen3:1.7b` with a recommendation for larger models instead of granite.
+- Live test with granite now produces:
+
+```text
+Input:  help me good english
+Output: Help me improve my English.
+```
+
+The explanation is diff-grounded:
+
+```text
+Changes made:
+- Changed "help" to "Help" for capitalization.
+- Changed "good" to "improve".
+- Changed "english" to "my".
+- Added "English".
+```
+
+Tests: **77 passed, 0 failed**, including the new end-to-end terse-request test and off-task/explanation guards.
+
+### Automated UI interaction test
+- Extended `scripts/smoke-ui.sh` to isolate its own D-Bus session and drive a real **Check → Use** flow through the GTK widgets using `IRIS_UI_TEST_FIX` and `IRIS_UI_TEST_FLOW`.
+- The test verifies the editor receives the applied result and fails on GTK warnings, panics, or mismatches.
+- Local and CI output includes:
+
+```text
+ui interaction ok: check -> use
+UI smoke tests passed
+```
+
+CI passed: https://github.com/bevry-vibes/iris/actions/runs/50486238555
+
+### Release verification
+- `v0.13.2` published: https://github.com/bevry-vibes/iris/releases/tag/v0.13.2
+- Signed x86_64 and aarch64 tarballs both passed OpenSSL signature verification and `sha256sum -c`.
+- `--install-update` installed `iris 0.13.2` into a test path.
+- Flatpak `com.bevry.iris` rebuilt and installed at `iris 0.13.2`.
+- Linux and release CI both succeeded for `13a16de`.
+
+Remaining documented limits are native Wayland apps without an AT-SPI text interface and broader visual/screenshot UI coverage across live GNOME versions.
