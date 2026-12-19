@@ -589,3 +589,97 @@ CI passed: https://github.com/bevry-vibes/iris/actions/runs/50486238555
 - Linux and release CI both succeeded for `13a16de`.
 
 Remaining documented limits are native Wayland apps without an AT-SPI text interface and broader visual/screenshot UI coverage across live GNOME versions.
+
+---
+
+# response: Visual regression coverage and extension compatibility
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e55fc88001ZD8TVU3eilLlCX", "time": "2026-12-19T12:45:29.613Z" }
+```
+
+Completed and verified the visual regression coverage, extension-version checks, and native Wayland scope review.
+
+### Changes
+- Added `scripts/visual-ui.sh` with four checked-in baselines in `scripts/visual-baselines/`:
+  - `main-window`
+  - `checked-result` — runs the mocked Check → Use flow before capture
+  - `settings-window`
+  - `setup-window`
+- Added `IRIS_UI_TEST_HOLD` so the Check → Use flow stays open for screenshot capture, while `scripts/smoke-ui.sh` keeps its original exit behavior.
+- Pinned the visual environment to Noto Sans 11, Adwaita, cairo rendering, animations off, `LANG=C.UTF-8`, and an isolated `IRIS_HOME`.
+- Updated `.github/workflows/linux.yml` to install `ImageMagick` and `google-noto-sans-vf-fonts`, run the visual regression suite, and run extension tests on Fedora 43, 44, and 45.
+- Moved extension focus-app and trigger-marker logic into pure helpers in `gtk/gnome-extension/gesture.js` and expanded `gesture.test.mjs` to cover both-side Ctrl matching, focus app selection, Iris self-filtering, and trigger markers.
+- Extended `shortcuts.rs` metadata tests to require GNOME Shell 45–51 and `session-modes: ["user"]`.
+- Documented the native Wayland decision across `DESIGN.md`, `docs/linux.md`, `README.md`, `AGENTS.md`, and `build.md`.
+
+### Native Wayland investigation
+On GNOME 51, `org.freedesktop.portal.RemoteDesktop` exposes version 2, `NotifyKeyboardKeycode`/`NotifyKeysym`, and `AvailableDeviceTypes = 7` (keyboard, pointer, touch). However:
+
+- Sessions require desktop consent or single-use restore tokens.
+- Portal input exposes no field roles, so it cannot detect password fields or verify editable-text focus.
+
+Automating copy/paste through it would be role-blind and require repeated approval, so direct replacement in native Wayland apps without AT-SPI remains an explicit non-goal with the safe clipboard fallback. This is recorded in the decision register and open items.
+
+### Verification
+- `cargo test --locked`: **77 passed, 0 failed**
+- `gjs -m gtk/gnome-extension/gesture.test.mjs`: passed locally and on Fedora 43 (`gjs 1.86.0`), 44 (`gjs 1.88.1`), and 45 (`gjs 1.90.2`)
+- `scripts/smoke-ui.sh`: `ui interaction ok: check -> use`, `UI smoke tests passed`
+- Local visual run:
+  ```text
+  visual ok: main-window (RMSE 0)
+  visual ok: checked-result (RMSE 0)
+  visual ok: settings-window (RMSE 0)
+  visual ok: setup-window (RMSE 0)
+  visual UI tests passed
+  ```
+- Clean `fedora:45` container visual run: all four baselines matched at **RMSE 0**
+- Linux CI run https://github.com/bevry-vibes/iris/actions/runs/50488374123 passed all jobs:
+  - `fedora` job with tests, build, smoke, and visual regression
+  - `extension (Fedora 43)`, `extension (Fedora 44)`, `extension (Fedora 45)`
+
+### Commits
+- `bc7952d` — `test(gtk): add visual UI baselines and extension compatibility checks`
+- `4609730` — `docs(plans): record visual UI coverage, extension matrix, and Wayland scope`
+
+Remaining documented limitation: live GNOME Shell activation of the extension on GNOME 45–50 and the physical tap-twice gesture still require a logged-in Shell session; live activation has been verified on GNOME 51, while metadata and gjs tests cover the declared version range in headless CI.
+
+---
+
+# prompt: Feedback on a response to a chat
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e55825f0010O47Y8TwiQjHRB", "time": "2026-12-19T12:45:41.463Z" }
+```
+
+friendly and funny are$ not responding with the rewritten answer, but is responding to me as if it as a chat
+
+clearer is duplicating its response in a <response> element
+
+---
+
+# prompt: Using word guide for Australian language
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e70e099001Nx41tkbf15klH3", "time": "2026-12-19T13:15:09.747Z" }
+```
+
+Here is my an example sentence you can use to test:
+
+>  i am indonesian who just moved in Australia. since i arrived in Australia, i hate my home country i don't wamto back in my country aanymore. the reason is because of the racism, the culture and the govermnt. 
+
+Also, have word guide be reactive to the word that highlighted in the result, so selecting a word in the result, then clicking word guide will do the word guide for that
+
+or doing a selection then clicking explain will send the whole thing to explain (for context), but request it to focus only on the sentence
+
+between the strikethrough text in the result and the new text, add margins to make it easier to read - margins need to be between strikethrough, normal, and new text
+
+---
+
+# prompt: Using democratic-ai.bevry.me for alternative models
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28e77704a001bzNgBzdzf2hEEy", "time": "2026-12-19T13:22:01.980Z" }
+```
+
+if you are looking at alternative models, you can use democratic-ai.bevry.me (another one of my projects) to find appropriate models for this use case
