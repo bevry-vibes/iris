@@ -22,6 +22,11 @@ enum PracticeEvent {
 	Done(Result<String, String>),
 }
 
+enum SetupPullEvent {
+	Progress(String),
+	Done(Result<(), String>),
+}
+
 fn heading(text: &str) -> Label {
 	let label = Label::new(Some(text));
 	label.add_css_class("section-title");
@@ -154,7 +159,108 @@ pub fn open_setup(
 			}
 		});
 	}
-	connection.append(&hint("You can pull a model later in Settings › Model & memory."));
+	let pull_row = GtkBox::new(Orientation::Horizontal, 8);
+	let pull_entry = Entry::new();
+	pull_entry.set_placeholder_text(Some("Download a model, for example: granite3.3:2b"));
+	pull_entry.set_hexpand(true);
+	let pull_button = Button::with_label("Download");
+	let pull_spinner = Spinner::new();
+	pull_spinner.set_visible(false);
+	pull_row.append(&pull_entry);
+	pull_row.append(&pull_button);
+	pull_row.append(&pull_spinner);
+	connection.append(&pull_row);
+	let pull_status = Label::new(None);
+	pull_status.set_xalign(0.0);
+	pull_status.set_wrap(true);
+	pull_status.add_css_class("muted");
+	connection.append(&pull_status);
+	{
+		let shared = shared.clone();
+		let working = working.clone();
+		let models_cache = models_cache.clone();
+		let url_entry = url_entry.clone();
+		let model_dropdown = model_dropdown.clone();
+		let connection_status = connection_status.clone();
+		let pull_entry = pull_entry.clone();
+		let pull_button = pull_button.clone();
+		let pull_spinner = pull_spinner.clone();
+		let pull_status = pull_status.clone();
+		pull_button.clone().connect_clicked(move |_| {
+			let name = pull_entry.text().trim().to_string();
+			if name.is_empty() {
+				set_status(&pull_status, "Enter a model name, for example granite3.3:2b.", true);
+				return;
+			}
+			let url = settings::normalize_url(&url_entry.text());
+			let (tx, rx) = mpsc::channel::<SetupPullEvent>();
+			pull_button.set_sensitive(false);
+			pull_spinner.start();
+			pull_spinner.set_visible(true);
+			set_status(&pull_status, &format!("Downloading {name}..."), false);
+			let tx_progress = tx.clone();
+			let tx_done = tx.clone();
+			let model_name = name.clone();
+			std::thread::spawn(move || {
+				let client = OllamaClient::new(&url, "");
+				let outcome = client
+					.pull_model(&model_name, None, move |status| {
+						let _ = tx_progress.send(SetupPullEvent::Progress(status.to_string()));
+					})
+					.map_err(|error| error.to_string());
+				let _ = tx_done.send(SetupPullEvent::Done(outcome));
+			});
+			let rx = Rc::new(RefCell::new(rx));
+			let shared = shared.clone();
+			let working = working.clone();
+			let models_cache = models_cache.clone();
+			let url_entry = url_entry.clone();
+			let model_dropdown = model_dropdown.clone();
+			let connection_status = connection_status.clone();
+			let pull_button = pull_button.clone();
+			let pull_spinner = pull_spinner.clone();
+			let pull_status = pull_status.clone();
+			glib::timeout_add_local(Duration::from_millis(100), move || {
+				let Ok(receiver) = rx.try_borrow() else {
+					return glib::ControlFlow::Continue;
+				};
+				let mut finished = false;
+				while let Ok(event) = receiver.try_recv() {
+					match event {
+						SetupPullEvent::Progress(status) => {
+							set_status(&pull_status, &format!("Downloading {name}: {status}"), false);
+						}
+						SetupPullEvent::Done(outcome) => {
+							finished = true;
+							pull_spinner.stop();
+							pull_spinner.set_visible(false);
+							pull_button.set_sensitive(true);
+							match outcome {
+								Ok(()) => {
+									working.borrow_mut().model = name.clone();
+									let message = crate::settings_ui::refresh_models_into(
+										&shared,
+										&url_entry,
+										&models_cache,
+										&model_dropdown,
+										&connection_status,
+										&working,
+									);
+									set_status(&pull_status, &format!("Downloaded {name}. {message}"), false);
+								}
+								Err(error) => set_status(&pull_status, &error, true),
+							}
+						}
+					}
+				}
+				if finished {
+					glib::ControlFlow::Break
+				} else {
+					glib::ControlFlow::Continue
+				}
+			});
+		});
+	}
 	stack.add_named(&connection, Some("connection"));
 
 	// Step 3: practice.

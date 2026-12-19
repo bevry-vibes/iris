@@ -63,6 +63,8 @@ pub(crate) struct State {
 	pub(crate) result: Option<CheckResult>,
 	pub(crate) last_applied: Option<AppliedEdit>,
 	pub(crate) keep_offered: Option<String>,
+	pub(crate) selection: Option<(usize, usize)>,
+	pub(crate) suppress_learn: bool,
 	pub(crate) last_activity: Instant,
 	pub(crate) loaded_model: Option<String>,
 	pub(crate) generation: u64,
@@ -189,7 +191,19 @@ fn start_check(
 	tx: &Sender<UiEvent>,
 	retry: bool,
 ) {
-	let text = text_of(input);
+	let (text, selection_range) = {
+		let buffer = input.buffer();
+		if let Some((start, end)) = buffer.selection_bounds() {
+			let selected = buffer.text(&start, &end, false).to_string();
+			if selected.trim().is_empty() {
+				(text_of(input), None)
+			} else {
+				(selected, Some((start.offset() as usize, end.offset() as usize)))
+			}
+		} else {
+			(text_of(input), None)
+		}
+	};
 	if text.trim().is_empty() {
 		set_status(status_label, "Type or paste some text first.", true);
 		return;
@@ -226,6 +240,7 @@ fn start_check(
 		state.busy = true;
 		state.retry = retry;
 		state.result = None;
+		state.selection = selection_range;
 		state.last_activity = Instant::now();
 		state.loaded_model = Some(model.clone());
 		state.generation
@@ -754,6 +769,23 @@ fn open_word_guide_dialog(parent: &ApplicationWindow, shared: &Rc<Shared>, input
 	window.present();
 }
 
+fn char_range(text: &str, start: usize, end: usize) -> Option<String> {
+	let chars: Vec<char> = text.chars().collect();
+	if start > end || end > chars.len() {
+		return None;
+	}
+	Some(chars[start..end].iter().collect())
+}
+
+fn replace_char_range(text: &str, start: usize, end: usize, replacement: &str) -> String {
+	let mut chars: Vec<char> = text.chars().collect();
+	let start = start.min(chars.len());
+	let end = end.min(chars.len()).max(start);
+	let replacement: Vec<char> = replacement.chars().collect();
+	chars.splice(start..end, replacement);
+	chars.into_iter().collect()
+}
+
 fn open_about_dialog(parent: &ApplicationWindow) {
 	let window = dialog_window(parent, "About Iris", 560, 460);
 	let root = GtkBox::new(Orientation::Vertical, 12);
@@ -892,6 +924,8 @@ pub fn build_ui(app: &Application) {
 			result: None,
 			last_applied: None,
 			keep_offered: None,
+			selection: None,
+			suppress_learn: false,
 			last_activity: Instant::now(),
 			loaded_model: None,
 			generation: 0,
@@ -1399,17 +1433,38 @@ pub fn build_ui(app: &Application) {
 		let status_label = status_label.clone();
 		use_button.connect_clicked(move |_| {
 			let result = shared.state.borrow().result.clone();
+			let selection = shared.state.borrow().selection;
 			if let Some(result) = result {
 				let candidates = learn::candidates(&result.segments);
 				{
 					let mut state = shared.state.borrow_mut();
 					state.keep_offered = None;
+					state.suppress_learn = true;
 					state.last_applied = Some(AppliedEdit {
 						result: result.text.clone(),
 						candidates,
 					});
 				}
-				input.buffer().set_text(&result.text);
+				let current = text_of(&input);
+				let applied_selection = selection.and_then(|(start, end)| {
+					if char_range(&current, start, end).as_deref() == Some(result.original.as_str()) {
+						Some((start, end))
+					} else {
+						None
+					}
+				});
+				if let Some((start, end)) = applied_selection {
+					let updated = replace_char_range(&current, start, end, &result.text);
+					input.buffer().set_text(&updated);
+					let start_iter = input.buffer().iter_at_offset(start as i32);
+					let end_iter = input
+						.buffer()
+						.iter_at_offset((start + result.text.chars().count()) as i32);
+					input.buffer().select_range(&start_iter, &end_iter);
+				} else {
+					input.buffer().set_text(&result.text);
+				}
+				shared.state.borrow_mut().suppress_learn = false;
 				set_status(&status_label, "Result copied into the editor.", false);
 			}
 		});
@@ -1423,7 +1478,7 @@ pub fn build_ui(app: &Application) {
 			let current = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
 			let offer = {
 				let state = shared.state.borrow();
-				if state.keep_offered.is_some() {
+				if state.suppress_learn || state.keep_offered.is_some() {
 					return;
 				}
 				let Some(edit) = &state.last_applied else {
@@ -1506,6 +1561,7 @@ pub fn build_ui(app: &Application) {
 			{
 				let mut state = shared.state.borrow_mut();
 				state.result = None;
+				state.selection = None;
 				state.last_applied = None;
 				state.keep_offered = None;
 			}
@@ -1566,17 +1622,22 @@ pub fn build_ui(app: &Application) {
 			settings_button.emit_clicked();
 		});
 	}
-	// Ctrl+Enter runs a check.
+	// Ctrl+Enter runs a check; Ctrl+R tries again.
 	{
 		let controller = gtk::EventControllerKey::new();
 		let check_button = check_button.clone();
+		let retry_button = retry_button.clone();
 		controller.connect_key_pressed(move |_, keyval, _, state| {
-			if keyval == gtk::gdk::Key::Return
-				&& (state.contains(gtk::gdk::ModifierType::CONTROL_MASK)
-					|| state.contains(gtk::gdk::ModifierType::META_MASK))
-			{
+			let ctrl = state.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+				|| state.contains(gtk::gdk::ModifierType::META_MASK);
+			if ctrl && keyval == gtk::gdk::Key::Return {
 				if check_button.is_sensitive() {
 					check_button.emit_clicked();
+				}
+				glib::Propagation::Stop
+			} else if ctrl && keyval.to_lower() == gtk::gdk::Key::r {
+				if retry_button.is_sensitive() {
+					retry_button.emit_clicked();
 				}
 				glib::Propagation::Stop
 			} else {
@@ -1652,5 +1713,20 @@ pub fn build_ui(app: &Application) {
 		glib::timeout_add_local_once(Duration::from_millis(250), move || {
 			crate::setup_ui::open_setup(&window, &shared, &modes_box, &model_label, &status_label);
 		});
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn replaces_selected_character_range() {
+		let text = "hey team, i has a error";
+		assert_eq!(char_range(text, 10, 19).unwrap(), "i has a e");
+		assert_eq!(replace_char_range(text, 10, 19, "I have an"), "hey team, I have anrror");
+		assert_eq!(replace_char_range("héllo wörld", 1, 6, "i"), "hiwörld");
+		assert_eq!(char_range(text, 5, 2), None);
+		assert_eq!(replace_char_range(text, 50, 60, "!"), format!("{text}!"));
 	}
 }

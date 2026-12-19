@@ -46,16 +46,16 @@ Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
 
 ## Use the window
 
-- Add or paste text in the editor.
+- Add or paste text in the editor. Select part of the text first to check only that part; **Use** replaces the selection.
 - Select **Fix** or a tone: **Professional**, **Friendly**, **Shorter**, **Clearer**, **Funny**, or a custom tone.
-- Press **Fix and rewrite** or `Ctrl+Enter`.
+- Press **Fix and rewrite** or `Ctrl+Enter`. Press `Ctrl+R` to try again.
 - Read the diff: removed words have a strike-through and added words are bold on pink.
 - Press **Copy** to copy the answer, or **Use** to put it in the editor.
 - Press **Explain** to see why each change was made and short word notes for the changed words.
 - Press **Word guide** to look up a word or phrase: its definition, usage guide, and etymology. Select a word in the editor first to look it up directly.
 - Press **Paste** to read text from the clipboard.
 - When the draft is mostly another language (Hindi, Hinglish, Devanagari, Spanish, and others), **Fix** translates it to English and shows the original underneath.
-- Press **Use**, then edit the text back. If you restore a word Iris changed, Iris asks **keep "word"?** and adds it to Words when you choose **Keep it**.
+- Press **Use** (after checking a selection, it replaces only that selection), then edit the text back. If you restore a word Iris changed, Iris asks **keep "word"?** and adds it to Words when you choose **Keep it**.
 
 The **Menu** button in the title bar has the actions from the upstream menu-bar slip:
 

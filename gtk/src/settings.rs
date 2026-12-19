@@ -322,6 +322,15 @@ mod tests {
 	}
 
 	#[test]
+	fn excludes_matching_apps() {
+		let settings = Settings::default();
+		assert!(settings.is_excluded_app("1password"));
+		assert!(settings.is_excluded_app("org.keepassxc.KeePassXC"));
+		assert!(settings.is_excluded_app("bitwarden-desktop"));
+		assert!(!settings.is_excluded_app("org.gnome.Nautilus"));
+	}
+
+	#[test]
 	fn adds_custom_tones_and_rejects_duplicates() {
 		let mut settings = Settings::default();
 		assert!(settings.add_custom_tone("Polite", "Be polite."));
