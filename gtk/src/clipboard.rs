@@ -21,23 +21,42 @@ fn run_capture(command: &str, args: &[&str]) -> Result<String, String> {
 }
 
 fn run_write(command: &str, args: &[&str], text: &str) -> Result<(), String> {
+	// Clipboard owners like wl-copy fork a background process that may inherit open pipes.
+	// Use a temporary file for stderr so waiting on the direct child does not wait for the
+	// daemon to close an inherited pipe.
+	let nanos = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map(|duration| duration.as_nanos())
+		.unwrap_or(0);
+	let error_path = std::env::temp_dir().join(format!("iris-clipboard-{}-{nanos}.err", std::process::id()));
+	let error_file = std::fs::File::create(&error_path).map_err(|error| format!("{command}: {error}"))?;
+	let error_handle = error_file.try_clone().map_err(|error| format!("{command}: {error}"))?;
 	let mut child = Command::new(command)
 		.args(args)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::null())
-		.stderr(Stdio::piped())
+		.stderr(Stdio::from(error_handle))
 		.spawn()
-		.map_err(|error| format!("{command}: {error}"))?;
+		.map_err(|error| {
+			let _ = std::fs::remove_file(&error_path);
+			format!("{command}: {error}")
+		})?;
+	drop(error_file);
 	if let Some(mut stdin) = child.stdin.take() {
-		stdin
-			.write_all(text.as_bytes())
-			.map_err(|error| format!("{command} stdin: {error}"))?;
+		if let Err(error) = stdin.write_all(text.as_bytes()) {
+			let _ = child.kill();
+			let _ = child.wait();
+			let _ = std::fs::remove_file(&error_path);
+			return Err(format!("{command} stdin: {error}"));
+		}
 	}
-	let output = child
-		.wait_with_output()
-		.map_err(|error| format!("{command}: {error}"))?;
-	if !output.status.success() {
-		let error = String::from_utf8_lossy(&output.stderr);
+	let status = child.wait().map_err(|error| {
+		let _ = std::fs::remove_file(&error_path);
+		format!("{command}: {error}")
+	})?;
+	let error = std::fs::read_to_string(&error_path).unwrap_or_default();
+	let _ = std::fs::remove_file(&error_path);
+	if !status.success() {
 		return Err(format!("{command}: {}", error.trim()));
 	}
 	Ok(())

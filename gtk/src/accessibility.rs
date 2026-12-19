@@ -363,6 +363,11 @@ fn sort_by_preferred(entries: &mut [AppEntry], preferred: Option<&str>) {
 /// Finds the focused editable text box and reads its selected text, or the whole box.
 /// Excluded apps are detected but never read. Password fields are refused.
 pub fn capture_focused(excluded: &dyn Fn(&str) -> bool, preferred_app: Option<&str>) -> Result<Captured, FocusError> {
+	if !accessibility_enabled() {
+		return Err(unavailable(
+			"Accessibility is off. Enable it in Setup or Settings, or copy the text and use the clipboard.",
+		));
+	}
 	let conn = connect()?;
 	let mut entries = app_entries(&conn, excluded)?;
 	sort_by_preferred(&mut entries, preferred_app);
@@ -409,6 +414,9 @@ pub fn capture_focused(excluded: &dyn Fn(&str) -> bool, preferred_app: Option<&s
 
 /// Returns the application name of the currently focused accessible app, when available.
 pub fn focused_app(preferred_app: Option<&str>) -> Option<String> {
+	if !accessibility_enabled() {
+		return None;
+	}
 	let conn = connect().ok()?;
 	let mut entries = app_entries(&conn, &|_| false).ok()?;
 	sort_by_preferred(&mut entries, preferred_app);
@@ -474,8 +482,18 @@ impl A11ySession {
 	}
 }
 
-/// True when the desktop reports that accessibility is enabled.
+/// True when accessibility is enabled through GNOME's toolkit setting or AT-SPI reports it.
 pub fn accessibility_enabled() -> bool {
+	if let Ok(output) = Command::new("gsettings")
+		.args(["get", "org.gnome.desktop.interface", "toolkit-accessibility"])
+		.output()
+		&& output.status.success()
+		&& String::from_utf8_lossy(&output.stdout)
+			.trim()
+			.eq_ignore_ascii_case("true")
+	{
+		return true;
+	}
 	let Ok(session) = Connection::session() else {
 		return false;
 	};

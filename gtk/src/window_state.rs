@@ -83,7 +83,9 @@ fn extension_focus_state() -> Option<Option<String>> {
 	Some(Some(app.to_string()))
 }
 
-fn x11_active_app_id() -> Option<String> {
+/// Reads the focused X11 window's app id. Returns `Some(None)` when an X11 window is active but
+/// belongs to Iris or has no class, so callers do not fall through to stale sources.
+fn x11_active_app_id() -> Option<Option<String>> {
 	let (conn, screen_num) = connect()?;
 	let root = conn.setup().roots[screen_num].root;
 	let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").ok()?.reply().ok()?.atom;
@@ -104,20 +106,20 @@ fn x11_active_app_id() -> Option<String> {
 			.reply()
 		&& prop.value32().and_then(|mut values| values.next()) == Some(std::process::id())
 	{
-		return None;
+		return Some(None);
 	}
-	let class_prop = conn
-		.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
-		.ok()?
-		.reply()
-		.ok()?;
+	let Ok(cookie) = conn.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256) else {
+		return Some(None);
+	};
+	let Ok(class_prop) = cookie.reply() else {
+		return Some(None);
+	};
 	let parts: Vec<String> = String::from_utf8_lossy(&class_prop.value)
 		.split('\0')
 		.map(|part| part.trim().to_string())
 		.filter(|part| !part.is_empty())
 		.collect();
-	let id = parts.last().or_else(|| parts.first())?;
-	Some(id.to_lowercase())
+	Some(parts.last().or_else(|| parts.first()).map(|id| id.to_lowercase()))
 }
 
 /// Returns the focused application's app id or window class. Prefers the GNOME Shell extension
@@ -127,7 +129,7 @@ pub fn active_app_id() -> Option<String> {
 		return app;
 	}
 	if let Some(app) = x11_active_app_id() {
-		return Some(app);
+		return app;
 	}
 	crate::focus::focused_accessible_app(None)
 }
