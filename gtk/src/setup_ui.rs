@@ -87,6 +87,36 @@ pub fn open_setup(
 		"This setup checks that Ollama is running, chooses a model, and tries one practice sentence.",
 	));
 	welcome.append(&hint("You can change these choices later in Settings."));
+	welcome.append(&heading("Let Iris read and replace text"));
+	let a11y_status = hint(if crate::accessibility::accessibility_enabled() {
+		"Accessibility is on. Quick Fix can read and replace the focused text box directly."
+	} else {
+		"Turn on accessibility to let Quick Fix read and replace the text box you are in. Without it, Quick Fix uses the clipboard."
+	});
+	let a11y_button = Button::with_label("Enable accessibility");
+	if crate::accessibility::accessibility_enabled() {
+		a11y_button.set_sensitive(false);
+	}
+	let a11y_row = GtkBox::new(Orientation::Horizontal, 8);
+	a11y_row.append(&a11y_button);
+	welcome.append(&a11y_row);
+	welcome.append(&a11y_status);
+	{
+		let a11y_status = a11y_status.clone();
+		let a11y_button_click = a11y_button.clone();
+		a11y_button.connect_clicked(move |_| match crate::accessibility::enable_accessibility() {
+			Ok(()) => {
+				let on = crate::accessibility::accessibility_enabled();
+				a11y_status.set_text(if on {
+					"Accessibility is on. Quick Fix can read and replace the focused text box directly."
+				} else {
+					"Accessibility was enabled; restart the app you want Iris to read if it still does not expose its text box."
+				});
+				a11y_button_click.set_sensitive(false);
+			}
+			Err(error) => set_status(&a11y_status, &error, true),
+		});
+	}
 	stack.add_named(&welcome, Some("welcome"));
 
 	// Step 2: Ollama connection and model.

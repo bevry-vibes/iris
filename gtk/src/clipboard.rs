@@ -101,3 +101,41 @@ pub fn notify(title: &str, body: &str) {
 		.stderr(Stdio::null())
 		.status();
 }
+
+/// Reads text from the X11 clipboard (used for XTest copy and paste in X11 apps).
+pub fn read_x11_clipboard() -> Result<String, String> {
+	let mut errors = Vec::new();
+	if has_env("DISPLAY") {
+		match run_capture("xsel", &["--clipboard", "--output"]) {
+			Ok(text) => return Ok(text),
+			Err(error) => errors.push(error),
+		}
+		match run_capture("xclip", &["-selection", "clipboard", "-o"]) {
+			Ok(text) => return Ok(text),
+			Err(error) => errors.push(error),
+		}
+	}
+	Err(format!(
+		"Cannot read the X11 clipboard. Install xsel or xclip. {}",
+		errors.join("; ")
+	))
+}
+
+/// Writes text to the X11 clipboard.
+pub fn write_x11_clipboard(text: &str) -> Result<(), String> {
+	let mut errors = Vec::new();
+	if has_env("DISPLAY") {
+		match run_write("xsel", &["--clipboard", "--input"], text) {
+			Ok(()) => return Ok(()),
+			Err(error) => errors.push(error),
+		}
+		match run_write("xclip", &["-selection", "clipboard"], text) {
+			Ok(()) => return Ok(()),
+			Err(error) => errors.push(error),
+		}
+	}
+	Err(format!(
+		"Cannot write the X11 clipboard. Install xsel or xclip. {}",
+		errors.join("; ")
+	))
+}

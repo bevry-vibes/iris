@@ -3,11 +3,13 @@
 //! GUI: run `iris-gtk` with no arguments.
 //! Headless: `--check`, `--list-models`, `--smoke-test`, `--version`, `--help`.
 
+mod accessibility;
 mod app;
 mod checker;
 mod clipboard;
 mod diff;
 mod fix_guard;
+mod focus;
 mod language;
 mod learn;
 mod ollama;
@@ -36,7 +38,8 @@ Iris GTK for Fedora Linux
 Usage:
   iris-gtk                              Open the GTK window
   iris-gtk --open                       Open or focus the Iris window
-  iris-gtk --quick-fix                  Fix the clipboard text in place with Ollama
+  iris-gtk --quick-fix                  Fix the focused text box or clipboard text with Ollama
+  iris-gtk --install-shortcuts          Install the GNOME shortcuts and Iris Quick Fix extension
   iris-gtk --check [TEXT] [options]     Check text with Ollama (reads stdin when TEXT is omitted or -)
   iris-gtk --lookup <word> [options]    Show definition, usage guide, and etymology for a word
   iris-gtk --list-models [options]      List installed Ollama models
@@ -60,6 +63,7 @@ Environment:
 struct Args {
 	open: bool,
 	quick_fix: bool,
+	install_shortcuts: bool,
 	check: Option<String>,
 	check_set: bool,
 	explain: bool,
@@ -78,6 +82,7 @@ fn parse_args() -> Result<Args, String> {
 	let mut args = Args {
 		open: false,
 		quick_fix: false,
+		install_shortcuts: false,
 		check: None,
 		check_set: false,
 		explain: false,
@@ -97,6 +102,7 @@ fn parse_args() -> Result<Args, String> {
 		match arg.as_str() {
 			"--open" => args.open = true,
 			"--quick-fix" => args.quick_fix = true,
+			"--install-shortcuts" => args.install_shortcuts = true,
 			"--check" => {
 				args.check_set = true;
 				if iter.peek().is_some_and(|next| !next.starts_with("--")) {
@@ -310,15 +316,35 @@ pub(crate) struct QuickFixOutcome {
 }
 
 pub(crate) fn run_quick_fix() -> Result<QuickFixOutcome, String> {
-	let text = clipboard::read_clipboard()?;
-	if text.trim().is_empty() {
-		return Err("The clipboard has no text.".into());
-	}
 	let settings = Settings::load();
-	if let Some(app) = crate::window_state::active_app_id()
-		&& settings.is_excluded_app(&app)
+	let active_app = crate::window_state::active_app_id();
+	if let Some(app) = active_app.as_deref()
+		&& settings.is_excluded_app(app)
 	{
 		return Err(format!("Iris is turned off in {app}."));
+	}
+	let captured = match crate::focus::capture_active_app(&settings, active_app.as_deref()) {
+		Ok(captured) => Some(captured),
+		Err(crate::focus::FocusError::Unavailable(error)) => {
+			if std::env::var_os("IRIS_DEBUG").is_some() {
+				eprintln!("iris-gtk: focus capture failed: {error}");
+			}
+			None
+		}
+		Err(error) => return Err(error.to_string()),
+	};
+	let text = match &captured {
+		Some(captured) => captured.text.clone(),
+		None => {
+			let text = clipboard::read_clipboard()?;
+			if text.trim().is_empty() {
+				return Err("The clipboard has no text.".into());
+			}
+			text
+		}
+	};
+	if text.trim().is_empty() {
+		return Err("The focused text box is empty.".into());
 	}
 	let client = OllamaClient::new(&settings.ollama_url, "");
 	let models = client.list_models().map_err(|error| error.to_string())?;
@@ -329,20 +355,62 @@ pub(crate) fn run_quick_fix() -> Result<QuickFixOutcome, String> {
 	let mode = Mode::fix();
 	let result = checker::check_text(&client, &settings, &text, &mode, false, None, |_| {})
 		.map_err(|error| error.to_string())?;
-	clipboard::write_clipboard(&result.text)?;
-	let message = if result.translated {
-		"Translated to English. Paste to replace.".to_string()
+	if result.unchanged() || result.changed_words == 0 && result.original == result.text {
+		return Ok(QuickFixOutcome {
+			message: "No changes needed.".into(),
+			text: result.text,
+		});
+	}
+	let change = if result.translated {
+		"Translated to English".to_string()
 	} else if result.changed_words == 0 {
-		"No changes needed.".to_string()
+		"Fixed the text".to_string()
 	} else {
 		format!(
-			"Fixed {} word{}. Paste to replace.",
+			"Fixed {} word{}",
 			result.changed_words,
 			if result.changed_words == 1 { "" } else { "s" }
 		)
 	};
+	// Like upstream Iris, a translation or a big rewrite is never pasted in place without review.
+	let needs_review = result.translated || result.verdict == Some(fix_guard::VerdictKind::Heavy);
+	if captured.is_some() && needs_review {
+		clipboard::write_clipboard(&result.text)?;
+		return Ok(QuickFixOutcome {
+			message: format!("{change}. Review before replacing; result copied to the clipboard."),
+			text: result.text,
+		});
+	}
+	if let Some(captured) = &captured {
+		match crate::focus::replace_in_active_app(&captured.session, &result.text) {
+			Ok(crate::focus::ReplaceOutcome::Replaced) => {
+				return Ok(QuickFixOutcome {
+					message: format!("{change} in the focused app."),
+					text: result.text,
+				});
+			}
+			Ok(crate::focus::ReplaceOutcome::FocusChanged) => {
+				clipboard::write_clipboard(&result.text)?;
+				return Ok(QuickFixOutcome {
+					message: format!("{change}. Focus or text changed. Result copied to the clipboard."),
+					text: result.text,
+				});
+			}
+			Err(error) => {
+				if std::env::var_os("IRIS_DEBUG").is_some() {
+					eprintln!("iris-gtk: direct replace failed: {error}");
+				}
+				clipboard::write_clipboard(&result.text)?;
+				return Ok(QuickFixOutcome {
+					message: format!("{change}. Could not replace directly. Result copied to the clipboard."),
+					text: result.text,
+				});
+			}
+		}
+	}
+	clipboard::write_clipboard(&result.text)?;
 	Ok(QuickFixOutcome {
-		message,
+		message: format!("{change}. Paste to replace."),
 		text: result.text,
 	})
 }
@@ -356,6 +424,19 @@ fn main() -> ExitCode {
 			return ExitCode::from(2);
 		}
 	};
+	if args.install_shortcuts {
+		let settings = Settings::load();
+		return match crate::shortcuts::install_gnome_shortcuts(&settings) {
+			Ok(message) => {
+				println!("{message}");
+				ExitCode::SUCCESS
+			}
+			Err(error) => {
+				eprintln!("iris-gtk: {error}");
+				ExitCode::from(1)
+			}
+		};
+	}
 	if args.quick_fix {
 		return match run_quick_fix() {
 			Ok(outcome) => {

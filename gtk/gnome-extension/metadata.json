@@ -1,0 +1,8 @@
+{
+  "uuid": "iris-quickfix@bevry.org",
+  "name": "Iris Quick Fix",
+  "description": "Tap Ctrl twice to run Iris Quick Fix and share the focused app name with Iris.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/bevry-vibes/iris",
+  "session-modes": ["user"]
+}

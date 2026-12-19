@@ -65,8 +65,23 @@ fn find_window(conn: &RustConnection, root: u32, pid: u32, title: &str) -> Optio
 	None
 }
 
-/// Returns the X11 window class of the currently focused application, lowercased.
-pub fn active_app_id() -> Option<String> {
+fn focus_bridge_path() -> Option<std::path::PathBuf> {
+	let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|value| !value.is_empty())?;
+	Some(std::path::PathBuf::from(runtime).join("bevry-iris-gtk/focus-app"))
+}
+
+/// Reads the focused app id written by the Iris Quick Fix GNOME Shell extension.
+fn extension_focus_app() -> Option<String> {
+	let path = focus_bridge_path()?;
+	let raw = std::fs::read_to_string(path).ok()?;
+	let app = raw.trim();
+	if app.is_empty() || app.to_lowercase().contains("iris-gtk") || app.eq_ignore_ascii_case("iris") {
+		return None;
+	}
+	Some(app.to_string())
+}
+
+fn x11_active_app_id() -> Option<String> {
 	let (conn, screen_num) = connect()?;
 	let root = conn.setup().roots[screen_num].root;
 	let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").ok()?.reply().ok()?.atom;
@@ -101,6 +116,18 @@ pub fn active_app_id() -> Option<String> {
 		.collect();
 	let id = parts.last().or_else(|| parts.first())?;
 	Some(id.to_lowercase())
+}
+
+/// Returns the focused application's app id or window class. Prefers the GNOME Shell extension
+/// bridge (works for native Wayland and XWayland), then the X11 active window, then AT-SPI.
+pub fn active_app_id() -> Option<String> {
+	if let Some(app) = extension_focus_app() {
+		return Some(app);
+	}
+	if let Some(app) = x11_active_app_id() {
+		return Some(app);
+	}
+	crate::focus::focused_accessible_app(None)
 }
 
 /// Returns the current root position and size of the app's main window.

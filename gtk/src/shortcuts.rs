@@ -1,8 +1,15 @@
-//! Keyboard shortcut parsing and GNOME custom shortcut registration.
+//! Keyboard shortcut parsing, the tap-twice Ctrl Quick Fix trigger, GNOME custom shortcuts, and
+//! the small GNOME Shell extension that provides the trigger and focused-app bridge.
 
+use std::path::PathBuf;
 use std::process::Command;
 
 use crate::settings::Settings;
+
+const EXTENSION_UUID: &str = "iris-quickfix@bevry.org";
+const EXTENSION_METADATA: &str = include_str!("../gnome-extension/metadata.json");
+const EXTENSION_JS: &str = include_str!("../gnome-extension/extension.js");
+pub const TAP_CTRL: &str = "TapCtrl";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortcut {
@@ -140,9 +147,55 @@ impl Shortcut {
 	}
 }
 
+/// A global shortcut can be a key chord or the default tap-twice Ctrl trigger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trigger {
+	Keys(Shortcut),
+	TapCtrl,
+}
+
+impl Trigger {
+	/// Parses a key chord, or `TapCtrl` (and its aliases) when `allow_tap` is true.
+	pub fn parse(input: &str, allow_tap: bool) -> Result<Trigger, String> {
+		let trimmed = input.trim();
+		let lower = trimmed.to_lowercase();
+		let tap_alias =
+			matches!(
+				lower.as_str(),
+				"tapctrl"
+					| "tap ctrl" | "tap ctrl twice"
+					| "ctrl twice" | "ctrl twice (tap ctrl twice)"
+					| "ctrl+ctrl" | "double ctrl"
+			);
+		if tap_alias {
+			if allow_tap {
+				Ok(Trigger::TapCtrl)
+			} else {
+				Err("The Open Iris shortcut needs a key combination, for example Ctrl+Alt+G.".into())
+			}
+		} else {
+			Shortcut::parse(trimmed).map(Trigger::Keys)
+		}
+	}
+
+	pub fn canonical(&self) -> String {
+		match self {
+			Trigger::Keys(shortcut) => shortcut.canonical(),
+			Trigger::TapCtrl => TAP_CTRL.to_string(),
+		}
+	}
+
+	pub fn gnome_binding(&self) -> Option<String> {
+		match self {
+			Trigger::Keys(shortcut) => Some(shortcut.gnome_binding()),
+			Trigger::TapCtrl => None,
+		}
+	}
+}
+
 #[cfg(test)]
 pub fn canonical(input: &str) -> Result<String, String> {
-	Shortcut::parse(input).map(|shortcut| shortcut.canonical())
+	Trigger::parse(input, true).map(|trigger| trigger.canonical())
 }
 
 const KEYBINDING_BASE: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings";
@@ -181,17 +234,70 @@ fn existing_custom_keybindings() -> Result<Vec<String>, String> {
 	Ok(paths)
 }
 
-/// Adds or updates the GNOME custom shortcuts that call `iris-gtk --open` and `iris-gtk --quick-fix`.
-pub fn install_gnome_shortcuts(settings: &Settings) -> Result<(), String> {
-	let open = Shortcut::parse(&settings.open_shortcut)?;
-	let quick = Shortcut::parse(&settings.quick_fix_shortcut)?;
+fn extension_dir() -> PathBuf {
+	let data = std::env::var_os("XDG_DATA_HOME")
+		.filter(|value| !value.is_empty())
+		.map(PathBuf::from)
+		.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into())).join(".local/share"));
+	data.join("gnome-shell/extensions").join(EXTENSION_UUID)
+}
+
+fn install_extension_files() -> Result<PathBuf, String> {
+	let dir = extension_dir();
+	std::fs::create_dir_all(&dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+	let write = |name: &str, content: &str| {
+		let path = dir.join(name);
+		std::fs::write(&path, content).map_err(|error| format!("Cannot write {}: {error}", path.display()))
+	};
+	write("metadata.json", EXTENSION_METADATA)?;
+	write("extension.js", EXTENSION_JS)?;
+	Ok(dir)
+}
+
+fn write_tap_marker(enabled: bool) -> Result<(), String> {
+	let dir = crate::settings::config_dir();
+	std::fs::create_dir_all(&dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+	let path = dir.join("tap-ctrl-enabled");
+	let value = if enabled { "on\n" } else { "off\n" };
+	std::fs::write(&path, value).map_err(|error| format!("Cannot write {}: {error}", path.display()))
+}
+
+fn try_enable_extension() -> bool {
+	Command::new("gnome-extensions")
+		.args(["enable", EXTENSION_UUID])
+		.output()
+		.map(|output| output.status.success())
+		.unwrap_or(false)
+}
+
+/// Installs or updates the GNOME shortcuts and the Iris Quick Fix extension, then registers the
+/// matching GNOME custom keys. Quick Fix can be a key chord or the default `TapCtrl` trigger.
+pub fn install_gnome_shortcuts(settings: &Settings) -> Result<String, String> {
+	let open = Trigger::parse(&settings.open_shortcut, false)?;
+	let quick = Trigger::parse(&settings.quick_fix_shortcut, true)?;
 	if open.canonical() == quick.canonical() {
 		return Err("The Open and Quick Fix shortcuts must differ.".into());
 	}
+	let Some(open_binding) = open.gnome_binding() else {
+		return Err("The Open Iris shortcut needs a key combination.".into());
+	};
+	let extension_path = install_extension_files()?;
+	let extension_enabled = try_enable_extension();
+	let quick_is_tap = matches!(quick, Trigger::TapCtrl);
+	write_tap_marker(quick_is_tap)?;
+
 	let mut paths = existing_custom_keybindings()?;
-	for path in [OPEN_PATH, QUICK_FIX_PATH] {
-		if !paths.iter().any(|existing| existing == path) {
-			paths.push(path.to_string());
+	if !paths.iter().any(|existing| existing == OPEN_PATH) {
+		paths.push(OPEN_PATH.to_string());
+	}
+	match &quick {
+		Trigger::Keys(_) => {
+			if !paths.iter().any(|existing| existing == QUICK_FIX_PATH) {
+				paths.push(QUICK_FIX_PATH.to_string());
+			}
+		}
+		Trigger::TapCtrl => {
+			paths.retain(|existing| existing != QUICK_FIX_PATH);
 		}
 	}
 	let list = paths
@@ -212,21 +318,30 @@ pub fn install_gnome_shortcuts(settings: &Settings) -> Result<(), String> {
 			.trim_start_matches('/');
 		format!("org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{KEYBINDING_BASE}/{relative}")
 	};
-	for (path, name, command, binding) in [
-		(OPEN_PATH, "Iris", "iris-gtk --open", open.gnome_binding()),
-		(
-			QUICK_FIX_PATH,
-			"Iris Quick Fix",
-			"iris-gtk --quick-fix",
-			quick.gnome_binding(),
-		),
-	] {
-		let schema = schema(path);
-		run_gsettings(&["set", &schema, "name", name])?;
-		run_gsettings(&["set", &schema, "command", command])?;
-		run_gsettings(&["set", &schema, "binding", &binding])?;
+	let open_schema = schema(OPEN_PATH);
+	run_gsettings(&["set", &open_schema, "name", "Iris"])?;
+	run_gsettings(&["set", &open_schema, "command", "iris-gtk --open"])?;
+	run_gsettings(&["set", &open_schema, "binding", &open_binding])?;
+	let quick_label = match &quick {
+		Trigger::Keys(shortcut) => {
+			let quick_schema = schema(QUICK_FIX_PATH);
+			run_gsettings(&["set", &quick_schema, "name", "Iris Quick Fix"])?;
+			run_gsettings(&["set", &quick_schema, "command", "iris-gtk --quick-fix"])?;
+			run_gsettings(&["set", &quick_schema, "binding", &shortcut.gnome_binding()])?;
+			shortcut.canonical()
+		}
+		Trigger::TapCtrl => "tap Ctrl twice".to_string(),
+	};
+	let mut message = format!(
+		"GNOME shortcuts installed. Open Iris: {}. Quick Fix: {}. Focused-app bridge: {}.",
+		open.canonical(),
+		quick_label,
+		extension_path.display()
+	);
+	if !extension_enabled {
+		message.push_str(" Log out and back in if the tap trigger does not fire yet.");
 	}
-	Ok(())
+	Ok(message)
 }
 
 #[cfg(test)]
@@ -247,11 +362,33 @@ mod tests {
 	}
 
 	#[test]
+	fn parses_the_tap_ctrl_trigger() {
+		assert_eq!(Trigger::parse("TapCtrl", true).unwrap(), Trigger::TapCtrl);
+		assert_eq!(Trigger::parse("tap ctrl twice", true).unwrap(), Trigger::TapCtrl);
+		assert_eq!(Trigger::parse("Ctrl+Ctrl", true).unwrap(), Trigger::TapCtrl);
+		assert_eq!(Trigger::parse("TapCtrl", true).unwrap().canonical(), "TapCtrl");
+		assert!(Trigger::parse("TapCtrl", false).is_err());
+		assert!(
+			Trigger::parse("Ctrl+Alt+Shift+G", true)
+				.unwrap()
+				.gnome_binding()
+				.is_some()
+		);
+	}
+
+	#[test]
 	fn rejects_invalid_shortcuts() {
 		assert!(Shortcut::parse("").is_err());
 		assert!(Shortcut::parse("G").is_err());
 		assert!(Shortcut::parse("Ctrl+Alt").is_err());
 		assert!(Shortcut::parse("Ctrl+Alt+G+H").is_err());
 		assert!(Shortcut::parse("Ctrl+Alt+NotAKey").is_err());
+	}
+
+	#[test]
+	fn embeds_a_valid_extension_metadata() {
+		let metadata: serde_json::Value = serde_json::from_str(EXTENSION_METADATA).unwrap();
+		assert_eq!(metadata["uuid"], EXTENSION_UUID);
+		assert!(EXTENSION_JS.contains("captured-event"));
 	}
 }

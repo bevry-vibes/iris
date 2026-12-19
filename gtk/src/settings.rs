@@ -80,6 +80,9 @@ pub struct Settings {
 	pub excluded_apps: Vec<AppRef>,
 	pub open_shortcut: String,
 	pub quick_fix_shortcut: String,
+	/// Set to 1 after the old placeholder Quick Fix default is migrated to `TapCtrl`.
+	#[serde(default)]
+	pub shortcut_version: u32,
 	pub onboarded: bool,
 	pub idle_minutes: u32,
 	pub load_at_launch: bool,
@@ -121,7 +124,8 @@ impl Default for Settings {
 			app_modes: BTreeMap::new(),
 			excluded_apps: default_excluded_apps(),
 			open_shortcut: "Ctrl+Alt+G".into(),
-			quick_fix_shortcut: "Ctrl+Alt+Shift+G".into(),
+			quick_fix_shortcut: crate::shortcuts::TAP_CTRL.into(),
+			shortcut_version: 1,
 			onboarded: false,
 			idle_minutes: 30,
 			load_at_launch: false,
@@ -179,12 +183,7 @@ impl Settings {
 				settings.tone_order.push(id);
 			}
 		}
-		if settings.quick_fix_shortcut.trim().is_empty() {
-			settings.quick_fix_shortcut = Settings::default().quick_fix_shortcut;
-		}
-		if settings.open_shortcut.trim().is_empty() {
-			settings.open_shortcut = Settings::default().open_shortcut;
-		}
+		settings.migrate_shortcuts();
 		if settings.default_mode.trim().is_empty() {
 			settings.default_mode = "fix".into();
 		}
@@ -198,6 +197,22 @@ impl Settings {
 		}
 		let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
 		std::fs::write(&path, json + "\n").map_err(|e| format!("cannot write {}: {e}", path.display()))
+	}
+
+	/// Moves the old placeholder Quick Fix default to the tap-twice Ctrl trigger.
+	fn migrate_shortcuts(&mut self) {
+		if self.shortcut_version < 1 {
+			if self.quick_fix_shortcut.trim().is_empty() || self.quick_fix_shortcut.trim() == "Ctrl+Alt+Shift+G" {
+				self.quick_fix_shortcut = Settings::default().quick_fix_shortcut;
+			}
+			self.shortcut_version = 1;
+		}
+		if self.quick_fix_shortcut.trim().is_empty() {
+			self.quick_fix_shortcut = Settings::default().quick_fix_shortcut;
+		}
+		if self.open_shortcut.trim().is_empty() {
+			self.open_shortcut = Settings::default().open_shortcut;
+		}
 	}
 
 	/// Sets the model name from an argument or the first model Ollama reports.
@@ -313,7 +328,7 @@ mod tests {
 		let settings: Settings = serde_json::from_str(old).unwrap();
 		assert_eq!(settings.window_geometry.unwrap().x, 1);
 		assert_eq!(settings.open_shortcut, "Ctrl+Alt+G");
-		assert_eq!(settings.quick_fix_shortcut, "Ctrl+Alt+Shift+G");
+		assert_eq!(settings.quick_fix_shortcut, "TapCtrl");
 		assert_eq!(settings.default_mode, "fix");
 		assert!(settings.show_changes);
 		assert_eq!(settings.idle_minutes, 30);
@@ -328,6 +343,19 @@ mod tests {
 		assert!(settings.is_excluded_app("org.keepassxc.KeePassXC"));
 		assert!(settings.is_excluded_app("bitwarden-desktop"));
 		assert!(!settings.is_excluded_app("org.gnome.Nautilus"));
+	}
+
+	#[test]
+	fn migrates_the_old_default_quick_fix_shortcut_once() {
+		let mut old: Settings = serde_json::from_str(r#"{"quickFixShortcut":"Ctrl+Alt+Shift+G"}"#).unwrap();
+		assert_eq!(old.shortcut_version, 0);
+		old.migrate_shortcuts();
+		assert_eq!(old.quick_fix_shortcut, "TapCtrl");
+		assert_eq!(old.shortcut_version, 1);
+		let mut explicit: Settings =
+			serde_json::from_str(r#"{"quickFixShortcut":"Ctrl+Alt+Shift+G","shortcutVersion":1}"#).unwrap();
+		explicit.migrate_shortcuts();
+		assert_eq!(explicit.quick_fix_shortcut, "Ctrl+Alt+Shift+G");
 	}
 
 	#[test]

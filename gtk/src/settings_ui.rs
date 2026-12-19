@@ -13,6 +13,7 @@ use gtk::{
 	Orientation, ScrolledWindow, SpinButton, Spinner, Stack, TextView, Window, WrapMode, glib,
 };
 
+use crate::accessibility;
 use crate::app::{Shared, populate_modes, refresh_model_label, set_status};
 use crate::ollama::{OllamaClient, OllamaModel};
 use crate::settings::{self, Settings};
@@ -587,28 +588,41 @@ fn shortcuts_page(working: &Rc<RefCell<Settings>>, updaters: &Rc<RefCell<Vec<Upd
 	let snapshot = working.borrow().clone();
 	page.append(&heading("Shortcuts"));
 	page.append(&hint(
-		"Use Ctrl, Alt, Shift, or Super plus one key, for example Ctrl+Alt+G. Install the shortcuts to use them system-wide on GNOME.",
+		"Open Iris uses Ctrl, Alt, Shift, or Super plus one key, for example Ctrl+Alt+G. Quick Fix defaults to TapCtrl: tap Ctrl twice. You can also enter a key combination.",
 	));
 	let open_entry = hint_entry("Ctrl+Alt+G", &snapshot.open_shortcut);
 	page.append(&field("Open Iris", &open_entry));
-	let quick_entry = hint_entry("Ctrl+Alt+Shift+G", &snapshot.quick_fix_shortcut);
+	let quick_entry = hint_entry("TapCtrl", &snapshot.quick_fix_shortcut);
 	page.append(&field("Quick Fix", &quick_entry));
 	let status = Label::new(None);
+	status.set_xalign(0.0);
+	status.set_wrap(true);
 	let install = Button::with_label("Install GNOME shortcuts");
 	let install_row = GtkBox::new(Orientation::Horizontal, 8);
 	install_row.append(&install);
 	page.append(&install_row);
 	page.append(&status);
 	page.append(&hint(
-		"The GNOME shortcuts call `iris-gtk --open` and `iris-gtk --quick-fix`. Quick Fix reads the clipboard, fixes it, and writes the result back.",
+		"Install GNOME shortcuts writes the Iris Quick Fix GNOME Shell extension (tap Ctrl twice and focused-app detection on Wayland) and registers the custom shortcuts for iris-gtk --open and iris-gtk --quick-fix.",
 	));
 	page.append(&hint("Inside Iris, Ctrl+Enter checks the text."));
+	page.append(&heading("Accessibility"));
+	let a11y_status = hint(if accessibility::accessibility_enabled() {
+		"Accessibility is on. Quick Fix can read and replace the focused text box directly."
+	} else {
+		"Accessibility is off. Quick Fix uses the clipboard unless accessibility is on."
+	});
+	let a11y_button = Button::with_label("Enable accessibility");
+	let a11y_row = GtkBox::new(Orientation::Horizontal, 8);
+	a11y_row.append(&a11y_button);
+	page.append(&a11y_row);
+	page.append(&a11y_status);
 	{
 		let open_entry = open_entry.clone();
 		let quick_entry = quick_entry.clone();
 		updaters.borrow_mut().push(Box::new(move |settings| {
-			let open = shortcuts::Shortcut::parse(&open_entry.text())?;
-			let quick = shortcuts::Shortcut::parse(&quick_entry.text())?;
+			let open = shortcuts::Trigger::parse(&open_entry.text(), false)?;
+			let quick = shortcuts::Trigger::parse(&quick_entry.text(), true)?;
 			if open.canonical() == quick.canonical() {
 				return Err("The Open and Quick Fix shortcuts must differ.".into());
 			}
@@ -623,15 +637,15 @@ fn shortcuts_page(working: &Rc<RefCell<Settings>>, updaters: &Rc<RefCell<Vec<Upd
 		let quick_entry = quick_entry.clone();
 		let status = status.clone();
 		install.connect_clicked(move |_| {
-			let open = match shortcuts::Shortcut::parse(&open_entry.text()) {
-				Ok(shortcut) => shortcut,
+			let open = match shortcuts::Trigger::parse(&open_entry.text(), false) {
+				Ok(trigger) => trigger,
 				Err(error) => {
 					set_status(&status, &error, true);
 					return;
 				}
 			};
-			let quick = match shortcuts::Shortcut::parse(&quick_entry.text()) {
-				Ok(shortcut) => shortcut,
+			let quick = match shortcuts::Trigger::parse(&quick_entry.text(), true) {
+				Ok(trigger) => trigger,
 				Err(error) => {
 					set_status(&status, &error, true);
 					return;
@@ -641,10 +655,29 @@ fn shortcuts_page(working: &Rc<RefCell<Settings>>, updaters: &Rc<RefCell<Vec<Upd
 			candidate.open_shortcut = open.canonical();
 			candidate.quick_fix_shortcut = quick.canonical();
 			match shortcuts::install_gnome_shortcuts(&candidate) {
-				Ok(()) => set_status(&status, "GNOME shortcuts installed.", false),
+				Ok(message) => set_status(&status, &message, false),
 				Err(error) => set_status(&status, &error, true),
 			}
 		});
+	}
+	{
+		let a11y_status = a11y_status.clone();
+		let a11y_button_click = a11y_button.clone();
+		a11y_button.connect_clicked(move |_| match accessibility::enable_accessibility() {
+			Ok(()) => {
+				let on = accessibility::accessibility_enabled();
+				a11y_status.set_text(if on {
+					"Accessibility is on. Quick Fix can read and replace the focused text box directly."
+				} else {
+					"Accessibility was enabled; restart the target app if it still does not expose its text box."
+				});
+				a11y_button_click.set_sensitive(false);
+			}
+			Err(error) => set_status(&a11y_status, &error, true),
+		});
+	}
+	if accessibility::accessibility_enabled() {
+		a11y_button.set_sensitive(false);
 	}
 	page
 }
