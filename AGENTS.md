@@ -33,4 +33,7 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 - Keep the prompts, protected-text rules, Fix guard, and word diff aligned with upstream `Sources/IrisCore`. Update tests with each rule change.
 - Store user settings in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`). Do not commit local settings files.
 - Fedora build dependencies are `gtk4-devel`, `pkgconf-pkg-config`, and `gcc`. Document any new system package in `docs/linux-gtk.md`.
-- Keep the test hooks `IRIS_GTK_PREFILL`, `IRIS_GTK_AUTOCHECK`, and `IRIS_GTK_HOME` stable for UI screenshots and headless checks.
+- Keep the test hooks `IRIS_GTK_PREFILL`, `IRIS_GTK_AUTOCHECK`, `IRIS_GTK_HOME`, `IRIS_GTK_SKIP_SETUP`, `IRIS_GTK_OPEN_SETTINGS`, `IRIS_GTK_OPEN_SETUP`, `IRIS_GTK_NO_TRAY`, and `IRIS_GTK_BACKEND` stable for tests and screenshots.
+- Do not add custom CSS for GTK popovers or menus. Keep stock GTK menus and the light color scheme.
+- Keep the header Menu, tray menu, and GNOME shortcut commands in sync (`--open` and `--quick-fix`).
+- Keep tone order, hidden tones, defaults, and per-app tones covered by the `tones` tests.

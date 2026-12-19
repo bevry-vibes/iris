@@ -7,6 +7,8 @@ It uses Ollama as the local model backend and keeps the upstream macOS and Windo
 
 ![Iris Settings with the Ollama server URL and model list](images/linux-gtk-settings.png)
 
+![Iris setup wizard](images/linux-gtk-setup.png)
+
 ## Requirements
 
 - Fedora Linux with GTK 4.20 or newer development packages (Fedora 45 ships GTK 4.24).
@@ -167,6 +169,7 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 ## Limits
 
 - Native Wayland blocks global keyboard grabs and active-window text capture. The GTK app uses XWayland for window position, per-app detection, and global shortcuts. Quick Fix reads and writes the clipboard, so copy the text first and paste the result after.
+- Per-app starting tones and excluded apps match the focused window class of X11 and XWayland apps. Native Wayland windows may not report a class to X11.
 - GNOME custom shortcuts are registered through `gsettings` by the **Install GNOME shortcuts** button and call `iris-gtk --open` and `iris-gtk --quick-fix`. Keyboard focus is never read from password fields.
 - The GNOME top bar shows the tray icon only with an AppIndicator extension. The header **Menu** button always has the same actions.
 - The GTK app talks to an HTTP Ollama URL. Use the local default URL or a plain HTTP URL on your network.
