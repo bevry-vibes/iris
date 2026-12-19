@@ -16,6 +16,7 @@ See [docs/linux-gtk.md](../docs/linux-gtk.md) for install, build, settings, and 
 - `src/fix_guard.rs`: answer cleanup, off-task guard, and Fix verdict.
 - `src/diff.rs`: word diff and changed-word count.
 - `src/settings.rs`: `settings.json` load and save.
+- `src/window_state.rs`: saves and restores the main-window X11 rectangle.
 - `src/style.css`: risograph paper and pink styling.
 - `assets/com.bevry.iris-gtk.desktop`: desktop entry.
 

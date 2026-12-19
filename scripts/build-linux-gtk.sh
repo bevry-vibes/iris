@@ -4,8 +4,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-if ! pkg-config --exists gtk4 2>/dev/null; then
-	echo "error: GTK4 development files not found." >&2
+if ! pkg-config --atleast-version=4.20 gtk4 2>/dev/null; then
+	echo "error: GTK 4.20 or newer development files are required." >&2
 	echo "On Fedora run: sudo dnf install gtk4-devel pkgconf-pkg-config" >&2
 	exit 1
 fi

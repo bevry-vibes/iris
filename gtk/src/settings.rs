@@ -12,6 +12,14 @@ pub struct CustomTone {
 	pub instruction: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+	pub x: i32,
+	pub y: i32,
+	pub width: i32,
+	pub height: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -22,6 +30,8 @@ pub struct Settings {
 	pub custom_tones: Vec<CustomTone>,
 	/// `Some(false)` disables model thinking for faster replies. `None` uses the Ollama default.
 	pub think: Option<bool>,
+	/// Last main-window position and size on the X11 root, restored on the next launch.
+	pub window_geometry: Option<WindowGeometry>,
 }
 
 pub fn default_url() -> String {
@@ -51,6 +61,7 @@ impl Default for Settings {
 			style_rules: Vec::new(),
 			custom_tones: Vec::new(),
 			think: None,
+			window_geometry: None,
 		}
 	}
 }

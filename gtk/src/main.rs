@@ -11,6 +11,7 @@ mod ollama;
 mod prompts;
 mod protector;
 mod settings;
+mod window_state;
 
 use std::io::Read;
 use std::process::ExitCode;
@@ -256,6 +257,17 @@ fn main() -> ExitCode {
 	if std::env::var("IRIS_GTK_HEADLESS").is_ok() {
 		eprintln!("iris-gtk: no display requested");
 		return ExitCode::from(1);
+	}
+	// GNOME on Wayland places new windows under the pointer and does not let clients choose
+	// their position. Use XWayland when it is available so the window geometry is restored.
+	if std::env::var_os("GDK_BACKEND").is_none()
+		&& std::env::var_os("DISPLAY").is_some()
+		&& !std::env::var("IRIS_GTK_BACKEND").is_ok_and(|value| value.eq_ignore_ascii_case("wayland"))
+	{
+		// SAFETY: this runs before GTK starts and before any other thread is created.
+		unsafe {
+			std::env::set_var("GDK_BACKEND", "x11");
+		}
 	}
 	let application = gtk::Application::builder().application_id("com.bevry.iris-gtk").build();
 	application.connect_activate(|app| app::build_ui(app));

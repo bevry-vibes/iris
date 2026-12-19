@@ -7,9 +7,25 @@ window.iris-settings,
 
 headerbar {
 	background: #f6efe1;
+	background-image: none;
+	color: #221d19;
 	box-shadow: none;
 	border-bottom: 1px solid #e4d7c5;
 	min-height: 46px;
+}
+
+headerbar:backdrop {
+	background: #f6efe1;
+	background-image: none;
+	color: #221d19;
+}
+
+headerbar label,
+headerbar button,
+headerbar button:backdrop,
+headerbar windowcontrols button,
+headerbar windowcontrols button:backdrop {
+	color: #221d19;
 }
 
 .header-title {

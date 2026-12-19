@@ -655,8 +655,11 @@ fn open_settings(
 }
 
 pub fn build_ui(app: &Application) {
+	if let Some(settings) = gtk::Settings::default() {
+		settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Light);
+	}
 	let provider = gtk::CssProvider::new();
-	provider.load_from_data(CSS);
+	provider.load_from_string(CSS);
 	if let Some(display) = gtk::gdk::Display::default() {
 		gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	}
@@ -1005,12 +1008,19 @@ pub fn build_ui(app: &Application) {
 		});
 		window.add_controller(controller);
 	}
-	// Cancel work on close.
+	// Cancel work on close and remember the window rectangle for the next launch.
 	{
 		let shared = shared.clone();
 		window.connect_close_request(move |_| {
 			if let Some(cancel) = shared.state.borrow_mut().cancel.take() {
 				cancel.store(true, Ordering::Relaxed);
+			}
+			if let Some(geometry) = crate::window_state::current_geometry(std::process::id(), "Iris") {
+				let mut state = shared.state.borrow_mut();
+				state.settings.window_geometry = Some(geometry);
+				if let Err(error) = state.settings.save() {
+					eprintln!("iris-gtk: cannot save window geometry: {error}");
+				}
 			}
 			glib::Propagation::Proceed
 		});
@@ -1050,4 +1060,7 @@ pub fn build_ui(app: &Application) {
 	}
 
 	window.present();
+	if let Some(saved) = shared.state.borrow().settings.window_geometry {
+		crate::window_state::schedule_restore(saved);
+	}
 }

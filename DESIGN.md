@@ -82,12 +82,14 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
   "glossary": ["Kubernetes"],
   "styleRules": ["never use exclamation marks"],
   "customTones": [{"id": "custom-1A2B3C4D", "label": "Polite", "instruction": "Be polite."}],
-  "think": null
+  "think": null,
+  "windowGeometry": {"x": 300, "y": 500, "width": 1200, "height": 1424}
 }
 ```
 
 `model` empty means "use the first installed Ollama model".
 `think` values are `null` (Ollama default), `false` (disable thinking), or `true`.
+`windowGeometry` stores the main window's X11 root rectangle and is restored on the next launch, clamped to the current root size.
 
 ### Prompts and protection
 
@@ -101,6 +103,8 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 ### UI and test seams
 
 - Test hooks match upstream's `IRIS_*` seams: `IRIS_GTK_PREFILL` sets editor text, `IRIS_GTK_AUTOCHECK=1` starts a check on launch, and `IRIS_GTK_HOME` changes the settings directory.
+- `IRIS_GTK_BACKEND=wayland` keeps the native Wayland backend and disables X11 position restore.
+- Context menus and other popovers use the stock GTK theme. The app sets the GTK light color scheme and does not override popover CSS.
 - The app has no network calls other than the configured Ollama URL.
 
 ## 4. Hard-won lessons and revisions
@@ -111,6 +115,8 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 - **Thinking default.** `think: false` made small `qwen3` answers worse in local tests. The default is `None` so the model keeps its normal behavior; the setting remains available for speed.
 - **Small model quality.** `qwen3:0.6b` only changed one word in a local test, while `granite3.3:2b` fixed the full sentence in 3.6 s. The model picker and `--model` flag make model choice explicit.
 - **UI automation on Xwayland.** GTK4 window updates are visible to `import -window <id>` after focus changes, and test hooks give stable screenshots without input injection.
+- **Stock GTK menus.** Custom popover CSS caused an unreadable context menu and then a doubled border. The app now sets the GTK light color scheme, removes popover CSS, and lets GTK draw stock menus.
+- **Window geometry on Wayland.** GNOME Wayland places new windows under the pointer and gives clients no position API. The app uses XWayland (`GDK_BACKEND=x11`) and saves the X11 root rectangle with `x11rb` on close. The next launch restores the rectangle and clamps it to the current root screen. Native Wayland cannot restore position.
 
 ## 5. Decision register
 
@@ -122,6 +128,8 @@ Path: `$IRIS_GTK_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris-gtk/sett
 | Default Ollama URL `http://127.0.0.1:11434` | Matches Ollama defaults. | Upstream Ollama changes its default or TLS becomes required. |
 | Default `think` is `null` | Preserves model quality; user can disable thinking. | Defaults become too slow on common models. |
 | Settings under `~/.config/bevry-iris-gtk` | XDG convention and separate from upstream Iris. | Settings migration into a shared Iris directory is needed. |
+| X11 backend via XWayland | GNOME Wayland cannot position toplevel windows; X11 lets the app restore its display, position, and size. | GNOME adds a Wayland window placement protocol or the app targets pure Wayland. |
+| Stock GTK menus and light color scheme | Stock widgets keep correct borders and behavior; the light scheme keeps text readable on the paper UI. | The app adopts a full libadwaita theme. |
 | New work under RPL-1.5, upstream under MIT | Respects the upstream MIT licence and Bevry's licence skill. | Upstream changes its licence or the fork is upstreamed. |
 
 ## 6. Open items

@@ -9,7 +9,7 @@ It uses Ollama as the local model backend and keeps the upstream macOS and Windo
 
 ## Requirements
 
-- Fedora Linux with GTK 4 development packages.
+- Fedora Linux with GTK 4.20 or newer development packages (Fedora 45 ships GTK 4.24).
 - Rust from [rustup.rs](https://rustup.rs). The repository `rust-toolchain.toml` pins Rust 1.100.0.
 - A running Ollama server and at least one installed model.
 
@@ -63,6 +63,9 @@ Open **Settings** to change:
 - custom tones and their instructions.
 
 Settings are stored in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`).
+Iris remembers the main-window position and size in `windowGeometry` and restores them on the next launch, clamped to the current screen layout.
+It uses the X11 backend through XWayland for this placement. Set `IRIS_GTK_BACKEND=wayland` to force native Wayland; window position restore is not available on Wayland.
+Context menus use the stock GTK widgets and theme.
 
 ## Command line
 
@@ -88,6 +91,7 @@ Environment variables:
 - `OLLAMA_HOST`: default Ollama server when the settings file has no URL.
 - `IRIS_OLLAMA_MODEL`: default model when the settings file has no model.
 - `IRIS_GTK_HOME`: directory that holds `settings.json`, for tests.
+- `IRIS_GTK_BACKEND=wayland`: use native Wayland instead of XWayland.
 - `IRIS_GTK_PREFILL`: initial editor text, for tests.
 - `IRIS_GTK_AUTOCHECK`: start a check at launch when set, for tests and screenshots.
 
@@ -103,6 +107,7 @@ The `gtk/` crate has these modules:
 - `diff.rs` computes the word diff and changed-word count.
 - `ollama.rs` calls `/api/tags`, `/api/version`, and streaming `/api/chat`.
 - `settings.rs` reads and writes `settings.json`.
+- `window_state.rs` reads and restores the main-window rectangle through X11.
 
 The rules follow the upstream Iris Swift and GPUI implementations.
 The crate keeps the upstream MIT notice in the source comments.
