@@ -840,19 +840,24 @@ fn spawn_quick_fix(tx: &Sender<UiEvent>, status_label: &Label) {
 	});
 }
 
+fn update_available_message(latest: &str, url: &str, has_asset: bool) -> String {
+	if has_asset {
+		format!("Iris {latest} is available. Open Settings › Updates to install it.")
+	} else if url.is_empty() {
+		format!("Iris {latest} is available.")
+	} else {
+		format!("Iris {latest} is available: {url}")
+	}
+}
+
 fn spawn_update_check(tx: &Sender<UiEvent>, status_label: &Label) {
 	set_status(status_label, "Checking GitHub releases...", false);
 	let tx = tx.clone();
 	std::thread::spawn(move || {
 		let (text, error) = match updates::check_for_update(env!("CARGO_PKG_VERSION")) {
 			Ok(UpdateStatus::UpToDate { latest, .. }) => (format!("You have the latest version ({latest})."), false),
-			Ok(UpdateStatus::Available { latest, url, .. }) => {
-				let message = if url.is_empty() {
-					format!("Iris {latest} is available.")
-				} else {
-					format!("Iris {latest} is available: {url}")
-				};
-				(message, false)
+			Ok(UpdateStatus::Available { latest, url, asset, .. }) => {
+				(update_available_message(&latest, &url, asset.is_some()), false)
 			}
 			Err(error) => (error, true),
 		};
@@ -1296,14 +1301,10 @@ pub fn build_ui(app: &Application) {
 	if shared.state.borrow().settings.auto_check_updates {
 		let tx = tx.clone();
 		std::thread::spawn(move || {
-			if let Ok(UpdateStatus::Available { latest, url, .. }) =
+			if let Ok(UpdateStatus::Available { latest, url, asset, .. }) =
 				updates::check_for_update(env!("CARGO_PKG_VERSION"))
 			{
-				let text = if url.is_empty() {
-					format!("Iris {latest} is available.")
-				} else {
-					format!("Iris {latest} is available: {url}")
-				};
+				let text = update_available_message(&latest, &url, asset.is_some());
 				let _ = tx.send(UiEvent::Notice {
 					text: text.clone(),
 					error: false,

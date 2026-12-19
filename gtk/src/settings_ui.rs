@@ -1,6 +1,7 @@
 //! Settings pages: General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, and About.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -19,7 +20,7 @@ use crate::ollama::{OllamaClient, OllamaModel};
 use crate::settings::{self, Settings};
 use crate::shortcuts;
 use crate::tones;
-use crate::updates::{self, UpdateStatus};
+use crate::updates::{self, UpdateAsset, UpdateStatus};
 
 type Updater = Box<dyn Fn(&mut Settings) -> Result<(), String>>;
 
@@ -993,19 +994,31 @@ fn updates_page() -> GtkBox {
 	)));
 	let row = GtkBox::new(Orientation::Horizontal, 8);
 	let check = Button::with_label("Check for updates");
+	let install = Button::with_label("Install update");
+	install.add_css_class("suggested-action");
+	install.set_sensitive(false);
 	let status = Label::new(None);
 	status.set_xalign(0.0);
 	status.set_wrap(true);
 	status.set_hexpand(true);
 	status.add_css_class("muted");
 	row.append(&check);
+	row.append(&install);
 	row.append(&status);
 	page.append(&row);
+	page.append(&hint(
+		"Install update downloads the GitHub release tarball and its SHA-256 checksum, verifies them, and replaces ~/.local/bin/iris-gtk. Restart Iris after installing.",
+	));
+	let available: Rc<RefCell<Option<(String, UpdateAsset)>>> = Rc::new(RefCell::new(None));
 	{
 		let action_check = check.clone();
+		let action_install = install.clone();
 		let action_status = status.clone();
+		let available = available.clone();
 		check.connect_clicked(move |_| {
 			action_check.set_sensitive(false);
+			action_install.set_sensitive(false);
+			*available.borrow_mut() = None;
 			set_status(&action_status, "Checking GitHub releases...", false);
 			let (tx, rx) = mpsc::channel::<Result<UpdateStatus, String>>();
 			std::thread::spawn(move || {
@@ -1013,7 +1026,9 @@ fn updates_page() -> GtkBox {
 			});
 			let rx = Rc::new(RefCell::new(rx));
 			let done_check = action_check.clone();
+			let done_install = action_install.clone();
 			let done_status = action_status.clone();
+			let done_available = available.clone();
 			glib::timeout_add_local(Duration::from_millis(100), move || {
 				let Ok(receiver) = rx.try_borrow() else {
 					return glib::ControlFlow::Continue;
@@ -1024,15 +1039,78 @@ fn updates_page() -> GtkBox {
 						Ok(UpdateStatus::UpToDate { latest, .. }) => {
 							set_status(&done_status, &format!("You have the latest version ({latest})."), false);
 						}
-						Ok(UpdateStatus::Available { latest, url, .. }) => {
-							let message = if url.is_empty() {
-								format!("Version {latest} is available.")
+						Ok(UpdateStatus::Available { latest, url, asset, .. }) => {
+							let installable = asset.filter(|asset| asset.checksum_url.is_some());
+							if let Some(asset) = installable {
+								*done_available.borrow_mut() = Some((latest.clone(), asset));
+								done_install.set_sensitive(true);
+								set_status(
+									&done_status,
+									&format!(
+										"Version {latest} is available. Choose Install update to download and install it."
+									),
+									false,
+								);
 							} else {
-								format!("Version {latest} is available: {url}")
-							};
-							set_status(&done_status, &message, false);
+								let message = if url.is_empty() {
+									format!("Version {latest} is available.")
+								} else {
+									format!("Version {latest} is available: {url}")
+								};
+								set_status(&done_status, &message, false);
+							}
 						}
 						Err(error) => set_status(&done_status, &error, true),
+					}
+					glib::ControlFlow::Break
+				} else {
+					glib::ControlFlow::Continue
+				}
+			});
+		});
+	}
+	{
+		let action_install = install.clone();
+		let action_check = check.clone();
+		let action_status = status.clone();
+		let available = available.clone();
+		install.connect_clicked(move |_| {
+			let Some((latest, asset)) = available.borrow().clone() else {
+				return;
+			};
+			action_install.set_sensitive(false);
+			action_check.set_sensitive(false);
+			set_status(
+				&action_status,
+				&format!("Downloading and installing Iris {latest}..."),
+				false,
+			);
+			let (tx, rx) = mpsc::channel::<Result<PathBuf, String>>();
+			std::thread::spawn(move || {
+				let _ = tx.send(updates::install_update(&asset));
+			});
+			let rx = Rc::new(RefCell::new(rx));
+			let done_check = action_check.clone();
+			let done_install = action_install.clone();
+			let done_status = action_status.clone();
+			glib::timeout_add_local(Duration::from_millis(100), move || {
+				let Ok(receiver) = rx.try_borrow() else {
+					return glib::ControlFlow::Continue;
+				};
+				if let Ok(result) = receiver.try_recv() {
+					done_check.set_sensitive(true);
+					match result {
+						Ok(path) => {
+							set_status(
+								&done_status,
+								&format!("Installed Iris {latest} at {}. Restart Iris to use it.", path.display()),
+								false,
+							);
+						}
+						Err(error) => {
+							set_status(&done_status, &error, true);
+							done_install.set_sensitive(true);
+						}
 					}
 					glib::ControlFlow::Break
 				} else {
@@ -1080,7 +1158,7 @@ fn privacy_page() -> GtkBox {
 		"Never sends for you: Iris puts the answer in the editor or clipboard. You still press send.",
 	));
 	page.append(&hint(
-		"Network requests are limited to your configured Ollama URL and an explicit update check when you press Check for updates.",
+		"Network requests are limited to your configured Ollama URL and explicit update checks and downloads from GitHub when you press the update buttons.",
 	));
 	page
 }

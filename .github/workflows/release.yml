@@ -1,0 +1,58 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: fedora:45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Fedora build dependencies
+        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Run GTK tests
+        working-directory: gtk
+        run: cargo test --locked
+      - name: Build release binary and package
+        run: scripts/build-linux-gtk.sh
+      - name: Smoke test the binary without Ollama
+        run: |
+          ./dist/iris-gtk-linux-x86_64/iris-gtk --version
+          ./dist/iris-gtk-linux-x86_64/iris-gtk --help | head -5
+      - name: Upload Linux package
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-gtk-package
+          path: |
+            dist/iris-gtk-linux-x86_64.tar.gz
+            dist/iris-gtk-linux-x86_64.tar.gz.sha256
+
+  publish:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-gtk-package
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/iris-gtk-linux-x86_64.tar.gz \
+            dist/iris-gtk-linux-x86_64.tar.gz.sha256 \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
