@@ -60,6 +60,12 @@ fn default_excluded_apps() -> Vec<AppRef> {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
 	pub ollama_url: String,
+	/// Optional PEM CA certificate path for a private or self-signed HTTPS Ollama endpoint.
+	pub ollama_ca_cert: String,
+	/// Optional PEM client certificate chain path for mTLS to Ollama.
+	pub ollama_client_cert: String,
+	/// Optional PEM client private key path for mTLS to Ollama.
+	pub ollama_client_key: String,
 	pub model: String,
 	pub glossary: Vec<String>,
 	pub style_rules: Vec<String>,
@@ -112,6 +118,9 @@ impl Default for Settings {
 		let model = std::env::var("IRIS_OLLAMA_MODEL").unwrap_or_default();
 		Self {
 			ollama_url: default_url(),
+			ollama_ca_cert: String::new(),
+			ollama_client_cert: String::new(),
+			ollama_client_key: String::new(),
 			model,
 			glossary: Vec::new(),
 			style_rules: Vec::new(),
@@ -161,6 +170,9 @@ impl Settings {
 			.and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
 			.unwrap_or_default();
 		settings.ollama_url = normalize_url(&settings.ollama_url);
+		settings.ollama_ca_cert = settings.ollama_ca_cert.trim().to_string();
+		settings.ollama_client_cert = settings.ollama_client_cert.trim().to_string();
+		settings.ollama_client_key = settings.ollama_client_key.trim().to_string();
 		settings.glossary = settings
 			.glossary
 			.into_iter()
@@ -338,6 +350,9 @@ mod tests {
 		assert_eq!(settings.open_shortcut, "Ctrl+Alt+G");
 		assert_eq!(settings.quick_fix_shortcut, "TapCtrl");
 		assert_eq!(settings.default_mode, "fix");
+		assert_eq!(settings.ollama_ca_cert, "");
+		assert_eq!(settings.ollama_client_cert, "");
+		assert_eq!(settings.ollama_client_key, "");
 		assert!(settings.show_changes);
 		assert_eq!(settings.idle_minutes, 30);
 		assert!(!settings.onboarded);

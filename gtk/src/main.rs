@@ -53,6 +53,9 @@ Options:
   --mode <id>          fix, professional, friendly, concise, clearer, funny, or a custom tone id
   --model <name>       Ollama model (default: settings.json, then the first installed model)
   --ollama-url <url>   Ollama server (default: settings.json, then http://127.0.0.1:11434)
+  --ollama-ca <path>   PEM CA certificate for a private or self-signed HTTPS Ollama server
+  --ollama-client-cert <path>  PEM client certificate chain for Ollama mTLS
+  --ollama-client-key <path>   PEM client private key for Ollama mTLS
   --explain            With --check, explain each change and changed word
   --json               Print machine-readable JSON for --check, --lookup, --list-models, and update commands
 
@@ -79,6 +82,9 @@ struct Args {
 	mode: Option<String>,
 	model: Option<String>,
 	ollama_url: Option<String>,
+	ollama_ca: Option<String>,
+	ollama_client_cert: Option<String>,
+	ollama_client_key: Option<String>,
 	json: bool,
 }
 
@@ -100,6 +106,9 @@ fn parse_args() -> Result<Args, String> {
 		mode: None,
 		model: None,
 		ollama_url: None,
+		ollama_ca: None,
+		ollama_client_cert: None,
+		ollama_client_key: None,
 		json: false,
 	};
 	let mut raw = std::env::args().skip(1);
@@ -127,6 +136,13 @@ fn parse_args() -> Result<Args, String> {
 			"--mode" => args.mode = Some(iter.next().ok_or("missing value for --mode")?),
 			"--model" => args.model = Some(iter.next().ok_or("missing value for --model")?),
 			"--ollama-url" => args.ollama_url = Some(iter.next().ok_or("missing value for --ollama-url")?),
+			"--ollama-ca" => args.ollama_ca = Some(iter.next().ok_or("missing value for --ollama-ca")?),
+			"--ollama-client-cert" => {
+				args.ollama_client_cert = Some(iter.next().ok_or("missing value for --ollama-client-cert")?)
+			}
+			"--ollama-client-key" => {
+				args.ollama_client_key = Some(iter.next().ok_or("missing value for --ollama-client-key")?)
+			}
 			other if other.starts_with("--") => return Err(format!("unknown option: {other}")),
 			other if args.check_set && args.check.is_none() => args.check = Some(other.to_string()),
 			other => return Err(format!("unexpected argument: {other}")),
@@ -148,16 +164,31 @@ fn read_check_text(args: &Args) -> Result<String, String> {
 	}
 }
 
+fn tls_paths(settings: &Settings, args: &Args) -> ollama::TlsPaths {
+	let mut tls = ollama::TlsPaths::from_settings(settings);
+	if let Some(value) = &args.ollama_ca {
+		tls.ca_cert = value.clone();
+	}
+	if let Some(value) = &args.ollama_client_cert {
+		tls.client_cert = value.clone();
+	}
+	if let Some(value) = &args.ollama_client_key {
+		tls.client_key = value.clone();
+	}
+	tls
+}
+
 fn resolve_client(settings: &Settings, args: &Args) -> Result<(OllamaClient, Vec<ollama::OllamaModel>), String> {
 	let url = args.ollama_url.clone().unwrap_or_else(|| settings.ollama_url.clone());
-	let client = OllamaClient::new(&url, "");
+	let tls = tls_paths(settings, args);
+	let client = OllamaClient::new(&url, "").with_tls(tls.clone());
 	let models = client.list_models().map_err(|e| e.to_string())?;
 	let model = args
 		.model
 		.clone()
 		.or_else(|| settings.resolved_model(&models.iter().map(|m| m.name.clone()).collect::<Vec<_>>()))
 		.ok_or_else(|| "No Ollama models are installed. Run: ollama pull qwen3:1.7b".to_string())?;
-	Ok((OllamaClient::new(&url, &model), models))
+	Ok((OllamaClient::new(&url, &model).with_tls(tls), models))
 }
 
 fn run_cli(args: Args) -> Result<ExitCode, String> {
@@ -179,7 +210,7 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 	let settings = Settings::load();
 	let url = args.ollama_url.clone().unwrap_or_else(|| settings.ollama_url.clone());
 	if args.list_models {
-		let client = OllamaClient::new(&url, "");
+		let client = OllamaClient::new(&url, "").with_tls(tls_paths(&settings, &args));
 		let models = client.list_models().map_err(|e| e.to_string())?;
 		if args.json {
 			let items: Vec<serde_json::Value> = models
@@ -206,7 +237,7 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 		return Ok(ExitCode::SUCCESS);
 	}
 	if args.smoke_test {
-		let client = OllamaClient::new(&url, "");
+		let client = OllamaClient::new(&url, "").with_tls(tls_paths(&settings, &args));
 		let version = client.version().map_err(|e| e.to_string())?;
 		let models = client.list_models().map_err(|e| e.to_string())?;
 		let selected = args
@@ -436,12 +467,13 @@ pub(crate) fn run_quick_fix() -> Result<QuickFixOutcome, String> {
 	if text.trim().is_empty() {
 		return Err("The focused text box is empty.".into());
 	}
-	let client = OllamaClient::new(&settings.ollama_url, "");
+	let tls = ollama::TlsPaths::from_settings(&settings);
+	let client = OllamaClient::new(&settings.ollama_url, "").with_tls(tls.clone());
 	let models = client.list_models().map_err(|error| error.to_string())?;
 	let model = settings
 		.resolved_model(&models.iter().map(|m| m.name.clone()).collect::<Vec<_>>())
 		.ok_or_else(|| "No Ollama models are installed. Run: ollama pull granite3.3:2b".to_string())?;
-	let client = OllamaClient::new(&settings.ollama_url, &model);
+	let client = OllamaClient::new(&settings.ollama_url, &model).with_tls(tls);
 	let mode = Mode::fix();
 	let result = checker::check_text(&client, &settings, &text, &mode, false, None, |_| {})
 		.map_err(|error| error.to_string())?;

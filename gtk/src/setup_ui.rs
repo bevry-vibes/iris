@@ -13,7 +13,7 @@ use gtk::{
 
 use crate::app::{self, Shared, set_status};
 use crate::checker;
-use crate::ollama::{OllamaClient, OllamaModel};
+use crate::ollama::{OllamaClient, OllamaModel, TlsPaths};
 use crate::prompts::Mode;
 use crate::settings;
 
@@ -133,6 +133,21 @@ pub fn open_setup(
 	url_entry.set_text(&working.borrow().ollama_url);
 	url_entry.set_hexpand(true);
 	connection.append(&url_entry);
+	let ca_entry = Entry::new();
+	ca_entry.set_text(&working.borrow().ollama_ca_cert);
+	ca_entry.set_placeholder_text(Some("Optional CA certificate PEM file"));
+	connection.append(&ca_entry);
+	let client_cert_entry = Entry::new();
+	client_cert_entry.set_text(&working.borrow().ollama_client_cert);
+	client_cert_entry.set_placeholder_text(Some("Optional client certificate chain PEM file"));
+	connection.append(&client_cert_entry);
+	let client_key_entry = Entry::new();
+	client_key_entry.set_text(&working.borrow().ollama_client_key);
+	client_key_entry.set_placeholder_text(Some("Optional client private key PEM file"));
+	connection.append(&client_key_entry);
+	connection.append(&hint(
+		"TLS files are optional. Set a CA certificate for private/self-signed HTTPS, or both client certificate and key for mTLS.",
+	));
 	let model_row = GtkBox::new(Orientation::Horizontal, 8);
 	let cached: Vec<OllamaModel> = models_cache.borrow().clone();
 	let names: Vec<String> = cached.iter().map(|model| model.name.clone()).collect();
@@ -171,9 +186,21 @@ pub fn open_setup(
 		let working = working.clone();
 		let models_cache = models_cache.clone();
 		let url_entry = url_entry.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		let model_dropdown = model_dropdown.clone();
 		let connection_status = connection_status.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		refresh.connect_clicked(move |_| {
+			{
+				let mut settings = working.borrow_mut();
+				settings.ollama_ca_cert = ca_entry.text().trim().to_string();
+				settings.ollama_client_cert = client_cert_entry.text().trim().to_string();
+				settings.ollama_client_key = client_key_entry.text().trim().to_string();
+			}
 			let url = settings::normalize_url(&url_entry.text());
 			let client = OllamaClient::new(&url, "");
 			let version = client.version().ok();
@@ -213,12 +240,18 @@ pub fn open_setup(
 		let working = working.clone();
 		let models_cache = models_cache.clone();
 		let url_entry = url_entry.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		let model_dropdown = model_dropdown.clone();
 		let connection_status = connection_status.clone();
 		let pull_entry = pull_entry.clone();
 		let pull_button = pull_button.clone();
 		let pull_spinner = pull_spinner.clone();
 		let pull_status = pull_status.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		pull_button.clone().connect_clicked(move |_| {
 			let name = pull_entry.text().trim().to_string();
 			if name.is_empty() {
@@ -226,6 +259,11 @@ pub fn open_setup(
 				return;
 			}
 			let url = settings::normalize_url(&url_entry.text());
+			let tls = TlsPaths {
+				ca_cert: ca_entry.text().trim().to_string(),
+				client_cert: client_cert_entry.text().trim().to_string(),
+				client_key: client_key_entry.text().trim().to_string(),
+			};
 			let (tx, rx) = mpsc::channel::<SetupPullEvent>();
 			pull_button.set_sensitive(false);
 			pull_spinner.start();
@@ -235,7 +273,7 @@ pub fn open_setup(
 			let tx_done = tx.clone();
 			let model_name = name.clone();
 			std::thread::spawn(move || {
-				let client = OllamaClient::new(&url, "");
+				let client = OllamaClient::new(&url, "").with_tls(tls);
 				let outcome = client
 					.pull_model(&model_name, None, move |status| {
 						let _ = tx_progress.send(SetupPullEvent::Progress(status.to_string()));
@@ -348,11 +386,17 @@ pub fn open_setup(
 		let working = working.clone();
 		let models_cache = models_cache.clone();
 		let url_entry = url_entry.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		let model_dropdown = model_dropdown.clone();
 		let action_try = try_button.clone();
 		let spinner = spinner.clone();
 		let practice_status = practice_status.clone();
 		let result_label = result_label.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		action_try.clone().connect_clicked(move |_| {
 			let url = settings::normalize_url(&url_entry.text());
 			let index = model_dropdown.selected() as usize;
@@ -371,8 +415,11 @@ pub fn open_setup(
 			}
 			let mut settings = working.borrow().clone();
 			settings.ollama_url = url.clone();
+			settings.ollama_ca_cert = ca_entry.text().trim().to_string();
+			settings.ollama_client_cert = client_cert_entry.text().trim().to_string();
+			settings.ollama_client_key = client_key_entry.text().trim().to_string();
 			settings.model = model.clone();
-			let client = OllamaClient::new(&url, &model);
+			let client = OllamaClient::configured(&url, &model, &settings);
 			let (tx, rx) = mpsc::channel::<PracticeEvent>();
 			action_try.set_sensitive(false);
 			spinner.start();
@@ -463,6 +510,9 @@ pub fn open_setup(
 		let shared = shared.clone();
 		let models_cache = models_cache.clone();
 		let url_entry = url_entry.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		let model_dropdown = model_dropdown.clone();
 		let modes_box = modes_box.clone();
 		let model_label = model_label.clone();
@@ -471,6 +521,9 @@ pub fn open_setup(
 			if save_changes {
 				let mut updated = working.borrow().clone();
 				updated.ollama_url = settings::normalize_url(&url_entry.text());
+				updated.ollama_ca_cert = ca_entry.text().trim().to_string();
+				updated.ollama_client_cert = client_cert_entry.text().trim().to_string();
+				updated.ollama_client_key = client_key_entry.text().trim().to_string();
 				let index = model_dropdown.selected() as usize;
 				if let Some(model) = models_cache.borrow().get(index) {
 					updated.model = model.name.clone();

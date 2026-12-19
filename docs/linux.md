@@ -58,7 +58,7 @@ The `release` GitHub Actions workflow builds Linux tarballs for x86_64 and aarch
 ## Flatpak
 
 The repository root contains `com.bevry.iris.yml` and `com.bevry.iris.metainfo.xml`.
-The manifest builds against `org.gnome.Platform//51` with `/usr/lib/sdk/rust-stable/bin` and vendored Cargo sources in `flatpak/cargo-sources.json`. Clipboard commands are forwarded to the host with `flatpak-spawn --host`.
+The manifest builds against `org.gnome.Platform//51` with `/usr/lib/sdk/rust-stable/bin` and vendored Cargo sources in `flatpak/cargo-sources.json` (regenerate with `python3 scripts/generate-flatpak-sources.py` after changing `gtk/Cargo.lock`). Clipboard commands are forwarded to the host with `flatpak-spawn --host`.
 
 Install Flatpak and `flatpak-builder` on Fedora, add Flathub, and build:
 
@@ -82,6 +82,7 @@ Flatpak limits:
 - Accessibility is controlled by the host desktop; enable it in GNOME Settings or with host Iris. AT-SPI reads the focused text box through the shared accessibility bus when it is enabled.
 - Clipboard Quick Fix needs `wl-clipboard` (Wayland) or `xsel`/`xclip` (X11) installed on the host, because the sandbox forwards clipboard commands through `flatpak-spawn --host` so the selection owner survives after the sandboxed CLI exits.
 - XDG autostart written inside the sandbox is app-local; start Iris through Flatpak instead of the host Settings autostart toggle.
+- Custom HTTPS CA and client-certificate/key PEM files must be placed where the sandbox can read them, for example under `~/.var/app/com.bevry.iris/config/`.
 
 ## Use the window
 
@@ -133,6 +134,14 @@ It also registers `iris --open` as a GNOME custom shortcut.
 You can replace `TapCtrl` with a key chord such as `Ctrl+Alt+Shift+G`; the extension then leaves the tap gesture idle while continuing to report the focused app.
 Run `iris --install-shortcuts` to do the same from a terminal.
 
+## HTTPS certificates
+
+For a remote HTTPS Ollama server with a private CA or mTLS:
+
+- In **Settings › Model & memory**, set **Custom CA certificate** to the CA PEM file and/or set both **Client certificate** (chain PEM) and **Client private key** (PEM).
+- Or pass `--ollama-ca`, `--ollama-client-cert`, and `--ollama-client-key` to any CLI command.
+- A client certificate and key must be provided together. Invalid, missing, or unreadable PEM files fail with an Ollama TLS error.
+
 ## Settings pages
 
 Open **Settings** to change:
@@ -142,7 +151,7 @@ Open **Settings** to change:
 - **Words**: words and phrases Iris never changes.
 - **Apps**: apps where Iris is turned off (password managers are on the list at start) and a starting tone for each app.
 - **Shortcuts**: Open Iris and Quick Fix triggers, **Enable accessibility**, and **Install GNOME shortcuts**.
-- **Model & memory**: Ollama server URL, model list, **Disable model thinking**, loaded models, **Free model memory**, and **Pull a model**.
+- **Model & memory**: Ollama server URL, HTTP/HTTPS, custom CA certificate and mTLS client certificate/key PEM paths, model list, **Disable model thinking**, loaded models, **Free model memory**, and **Pull a model**.
 - **Updates**: check GitHub releases, **Install update** when a signed Linux package with a SHA-256 checksum is attached, and read the upstream changelog.
 - **Privacy** and **About**.
 
@@ -185,6 +194,9 @@ Options:
 - `--mode <id>`: `fix`, `professional`, `friendly`, `concise`, `clearer`, `funny`, or a custom tone ID.
 - `--model <name>`: overrides the model in `settings.json`.
 - `--ollama-url <url>`: overrides the Ollama URL.
+- `--ollama-ca <path>`: PEM CA certificate for a private or self-signed HTTPS Ollama server.
+- `--ollama-client-cert <path>`: PEM client certificate chain for Ollama mTLS.
+- `--ollama-client-key <path>`: PEM client private key for Ollama mTLS.
 - `--explain`: with `--check`, explains each change and gives word notes.
 - `--lookup <word>`: prints a definition, usage guide, and etymology for a word or phrase.
 - `--json`: prints JSON for `--check`, `--lookup`, `--list-models`, `--smoke-test`, `--check-update`, and `--install-update`.
@@ -202,6 +214,7 @@ Environment variables:
 - `IRIS_AUTOCHECK`: start a check at launch when set, for tests and screenshots.
 - `IRIS_OPEN_SETTINGS`: open Settings at launch, for tests.
 - `IRIS_OPEN_SETUP`: open Setup at launch, for tests.
+- `IRIS_EXIT_AFTER_MS=<ms>`: quit cleanly after the delay and print `UI smoke test finished`, for headless UI tests.
 
 ## How it works
 
@@ -220,6 +233,7 @@ The `gtk/` crate has these modules:
 - `tones.rs` owns tone order, hidden tones, defaults, and per-app starting tones.
 - `shortcuts.rs` parses shortcuts and the TapCtrl trigger, installs GNOME custom shortcuts, and writes the embedded GNOME Shell extension.
 - `gnome-extension/` holds the Iris Quick Fix GNOME Shell extension (`extension.js`, `metadata.json`, pure `gesture.js`, and `gesture.test.mjs`) that detects tap-twice Ctrl and writes the focused app id for Wayland. Run the gesture tests with `gjs -m gtk/gnome-extension/gesture.test.mjs`; CI runs them too.
+- `scripts/smoke-ui.sh` boots the main window, Settings, and Setup under a headless display (Xvfb in CI) with isolated config and fails on GTK warnings or panics.
 - `accessibility.rs` reads and replaces focused text through AT-SPI over D-Bus, skips password fields and excluded apps, and checks that the field is unchanged before replacing.
 - `focus.rs` chooses AT-SPI, the X11 XTest fallback, or the clipboard fallback.
 - `clipboard.rs` reads, writes, and notifies through `wl-clipboard`, `xsel`, or `xclip`.
@@ -246,7 +260,7 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 - Per-app tones and excluded apps match app ids, window classes, or AT-SPI application names.
 - GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris --install-shortcuts`. On GNOME Wayland the running Shell cannot load a freshly written extension; it is queued in `org.gnome.shell enabled-extensions`, so log out and back in once to activate tap-twice Ctrl and action the focused-app bridge. The gesture state machine is covered by `gjs` unit tests; live extension activation requires that re-login.
 - The GNOME top bar shows the tray icon only with an AppIndicator extension. The header **Menu** button always has the same actions.
-- The GTK app talks to an HTTP or HTTPS Ollama URL. HTTPS uses `ureq` with rustls and public root certificates; private or self-signed certificate authorities are not supported yet.
+- The GTK app talks to an HTTP or HTTPS Ollama URL. HTTPS uses `ureq` with rustls and public root certificates. Private/self-signed CAs and client-certificate (mTLS) authentication are supported with PEM files in Settings › Model & memory or `--ollama-ca`, `--ollama-client-cert`, and `--ollama-client-key`. Private keys are read from disk and never copied into settings. Flatpak builds can only read PEM files inside the sandbox, such as files placed under `~/.var/app/com.bevry.iris/config/`.
 - Input is limited to 6000 characters per check, matching upstream Iris.
 - Update checks and installs contact GitHub only when you ask (or launch with automatic checks on). Self-update needs a release with matching Linux tarball, `.sig`, and `.sha256` assets for x86_64 or aarch64; otherwise it shows the release link.
 - The selected Ollama model controls the quality of the fix, rewrite, explanation, translation, and word guide. Small models can make small or incorrect edits.

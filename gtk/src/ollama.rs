@@ -1,14 +1,18 @@
 //! Minimal Ollama HTTP client: model listing and streaming chat completions.
 
 use std::fmt;
+use std::fs::File;
 use std::io::{BufRead, BufReader};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use rustls::pki_types::CertificateDer;
 
 use serde_json::{Value, json};
 
 use crate::prompts::PromptTurn;
-use crate::settings::normalize_url;
+use crate::settings::{Settings, normalize_url};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OllamaModel {
@@ -50,12 +54,34 @@ pub struct ChatResult {
 	pub total_duration_ns: Option<u64>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TlsPaths {
+	pub ca_cert: String,
+	pub client_cert: String,
+	pub client_key: String,
+}
+
+impl TlsPaths {
+	pub fn from_settings(settings: &Settings) -> Self {
+		Self {
+			ca_cert: settings.ollama_ca_cert.clone(),
+			client_cert: settings.ollama_client_cert.clone(),
+			client_key: settings.ollama_client_key.clone(),
+		}
+	}
+
+	pub fn is_empty(&self) -> bool {
+		self.ca_cert.trim().is_empty() && self.client_cert.trim().is_empty() && self.client_key.trim().is_empty()
+	}
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OllamaError {
 	Unreachable(String),
 	Http(u16, String),
 	Api(String),
 	Parse(String),
+	Tls(String),
 	Cancelled,
 	NotConfigured,
 }
@@ -72,6 +98,7 @@ impl fmt::Display for OllamaError {
 			OllamaError::Http(code, message) => write!(f, "Ollama returned HTTP {code}: {message}"),
 			OllamaError::Api(message) => write!(f, "Ollama error: {message}"),
 			OllamaError::Parse(message) => write!(f, "Invalid Ollama response: {message}"),
+			OllamaError::Tls(message) => write!(f, "Ollama TLS error: {message}"),
 			OllamaError::Cancelled => write!(f, "Cancelled"),
 			OllamaError::NotConfigured => write!(f, "No Ollama model is selected. Choose one in Settings."),
 		}
@@ -80,11 +107,71 @@ impl fmt::Display for OllamaError {
 
 impl std::error::Error for OllamaError {}
 
-fn agent() -> ureq::Agent {
-	ureq::AgentBuilder::new()
+fn read_pem_certs(path: &str, label: &str) -> Result<Vec<CertificateDer<'static>>, OllamaError> {
+	let file = File::open(path).map_err(|error| OllamaError::Tls(format!("cannot open {label} {path}: {error}")))?;
+	let certs = rustls_pemfile::certs(&mut BufReader::new(file))
+		.collect::<Result<Vec<_>, _>>()
+		.map_err(|error| OllamaError::Tls(format!("cannot parse {label} {path}: {error}")))?;
+	if certs.is_empty() {
+		return Err(OllamaError::Tls(format!("{label} {path} has no PEM certificates")));
+	}
+	Ok(certs)
+}
+
+#[allow(deprecated)]
+fn build_tls_config(tls: &TlsPaths) -> Result<rustls::ClientConfig, OllamaError> {
+	let mut roots = rustls::RootCertStore {
+		roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+	};
+	if !tls.ca_cert.trim().is_empty() {
+		let path = tls.ca_cert.trim();
+		let certs = read_pem_certs(path, "CA certificate")?;
+		let (added, ignored) = roots.add_parsable_certificates(certs);
+		if added == 0 {
+			return Err(OllamaError::Tls(format!(
+				"CA certificate {path} has no valid certificates ({ignored} ignored)"
+			)));
+		}
+	}
+	let builder = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+		.with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
+		.map_err(|error| OllamaError::Tls(error.to_string()))?
+		.with_root_certificates(roots);
+	let has_cert = !tls.client_cert.trim().is_empty();
+	let has_key = !tls.client_key.trim().is_empty();
+	match (has_cert, has_key) {
+		(false, false) => Ok(builder.with_no_client_auth()),
+		(true, true) => {
+			let cert_path = tls.client_cert.trim();
+			let key_path = tls.client_key.trim();
+			let certs = read_pem_certs(cert_path, "client certificate")?;
+			let key_file = File::open(key_path)
+				.map_err(|error| OllamaError::Tls(format!("cannot open client private key {key_path}: {error}")))?;
+			let key = rustls_pemfile::private_key(&mut BufReader::new(key_file))
+				.map_err(|error| OllamaError::Tls(format!("cannot parse client private key {key_path}: {error}")))?
+				.ok_or_else(|| OllamaError::Tls(format!("client private key {key_path} has no private key")))?;
+			builder
+				.with_client_auth_cert(certs, key)
+				.map_err(|error| OllamaError::Tls(error.to_string()))
+		}
+		(true, false) => Err(OllamaError::Tls(
+			"a client certificate requires a client private key".into(),
+		)),
+		(false, true) => Err(OllamaError::Tls(
+			"a client private key requires a client certificate".into(),
+		)),
+	}
+}
+
+fn agent(tls: &TlsPaths) -> Result<ureq::Agent, OllamaError> {
+	let builder = ureq::AgentBuilder::new()
 		.timeout_connect(Duration::from_secs(3))
-		.timeout_read(Duration::from_secs(120))
-		.build()
+		.timeout_read(Duration::from_secs(120));
+	if tls.is_empty() {
+		return Ok(builder.build());
+	}
+	let config = build_tls_config(tls)?;
+	Ok(builder.tls_config(Arc::new(config)).build())
 }
 
 fn map_ureq_error(error: ureq::Error) -> OllamaError {
@@ -111,6 +198,7 @@ fn map_ureq_error(error: ureq::Error) -> OllamaError {
 pub struct OllamaClient {
 	pub base_url: String,
 	pub model: String,
+	pub tls: TlsPaths,
 }
 
 impl OllamaClient {
@@ -118,12 +206,26 @@ impl OllamaClient {
 		Self {
 			base_url: normalize_url(base_url),
 			model: model.trim().to_string(),
+			tls: TlsPaths::default(),
 		}
+	}
+
+	pub fn with_tls(mut self, tls: TlsPaths) -> Self {
+		self.tls = tls;
+		self
+	}
+
+	pub fn configured(base_url: &str, model: &str, settings: &Settings) -> Self {
+		Self::new(base_url, model).with_tls(TlsPaths::from_settings(settings))
+	}
+
+	fn agent(&self) -> Result<ureq::Agent, OllamaError> {
+		agent(&self.tls)
 	}
 
 	pub fn list_models(&self) -> Result<Vec<OllamaModel>, OllamaError> {
 		let url = format!("{}/api/tags", self.base_url);
-		let response = agent().get(&url).call().map_err(map_ureq_error)?;
+		let response = self.agent()?.get(&url).call().map_err(map_ureq_error)?;
 		let value: Value = response.into_json().map_err(|e| OllamaError::Parse(e.to_string()))?;
 		let models = value
 			.get("models")
@@ -164,7 +266,7 @@ impl OllamaClient {
 
 	pub fn version(&self) -> Result<String, OllamaError> {
 		let url = format!("{}/api/version", self.base_url);
-		let response = agent().get(&url).call().map_err(map_ureq_error)?;
+		let response = self.agent()?.get(&url).call().map_err(map_ureq_error)?;
 		let value: Value = response.into_json().map_err(|e| OllamaError::Parse(e.to_string()))?;
 		Ok(value
 			.get("version")
@@ -180,7 +282,8 @@ impl OllamaClient {
 		}
 		let url = format!("{}/api/generate", self.base_url);
 		let body = json!({"model": self.model, "keep_alive": 0});
-		let response = agent()
+		let response = self
+			.agent()?
 			.post(&url)
 			.set("Content-Type", "application/json")
 			.send_string(&body.to_string())
@@ -195,7 +298,7 @@ impl OllamaClient {
 	/// Lists models currently loaded in Ollama memory.
 	pub fn running_models(&self) -> Result<Vec<String>, OllamaError> {
 		let url = format!("{}/api/ps", self.base_url);
-		let response = agent().get(&url).call().map_err(map_ureq_error)?;
+		let response = self.agent()?.get(&url).call().map_err(map_ureq_error)?;
 		let value: Value = response.into_json().map_err(|e| OllamaError::Parse(e.to_string()))?;
 		let mut out = Vec::new();
 		if let Some(models) = value.get("models").and_then(|v| v.as_array()) {
@@ -225,7 +328,8 @@ impl OllamaClient {
 		}
 		let url = format!("{}/api/pull", self.base_url);
 		let body = json!({"model": model, "stream": true});
-		let response = agent()
+		let response = self
+			.agent()?
 			.post(&url)
 			.set("Content-Type", "application/json")
 			.send_string(&body.to_string())
@@ -289,7 +393,7 @@ impl OllamaClient {
 		if let Some(think) = options.think {
 			body["think"] = json!(think);
 		}
-		let agent = agent();
+		let agent = self.agent()?;
 		let response = match agent
 			.post(&url)
 			.set("Content-Type", "application/json")
@@ -527,6 +631,86 @@ mod tests {
 		let client = OllamaClient::new(&url, "");
 		assert_eq!(client.running_models().unwrap(), vec!["granite3.3:2b", "qwen3:1.7b"]);
 		assert!(rx.recv().unwrap().starts_with("GET /api/ps "));
+	}
+
+	#[test]
+	fn loads_custom_ca_and_client_certificate_files() {
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+		let ca = dir.join("ca-cert.pem").display().to_string();
+		let cert = dir.join("client-cert.pem").display().to_string();
+		let key = dir.join("client-key.pem").display().to_string();
+
+		let ca_only = TlsPaths {
+			ca_cert: ca.clone(),
+			..Default::default()
+		};
+		assert!(build_tls_config(&ca_only).is_ok());
+
+		let mtls = TlsPaths {
+			ca_cert: ca.clone(),
+			client_cert: cert.clone(),
+			client_key: key.clone(),
+		};
+		assert!(build_tls_config(&mtls).is_ok());
+
+		let client_only = TlsPaths {
+			client_cert: cert.clone(),
+			client_key: key.clone(),
+			..Default::default()
+		};
+		assert!(build_tls_config(&client_only).is_ok());
+	}
+
+	#[test]
+	fn rejects_incomplete_and_invalid_tls_files() {
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+		let cert = dir.join("client-cert.pem").display().to_string();
+		let key = dir.join("client-key.pem").display().to_string();
+		let missing = TlsPaths {
+			ca_cert: "/nonexistent/iris-ca.pem".into(),
+			..Default::default()
+		};
+		assert!(
+			matches!(build_tls_config(&missing), Err(OllamaError::Tls(ref m)) if m.contains("cannot open CA certificate"))
+		);
+		let cert_without_key = TlsPaths {
+			client_cert: cert.clone(),
+			..Default::default()
+		};
+		assert!(
+			matches!(build_tls_config(&cert_without_key), Err(OllamaError::Tls(ref m)) if m.contains("requires a client private key"))
+		);
+		let key_without_cert = TlsPaths {
+			client_key: key,
+			..Default::default()
+		};
+		assert!(
+			matches!(build_tls_config(&key_without_cert), Err(OllamaError::Tls(ref m)) if m.contains("requires a client certificate"))
+		);
+
+		let bad_path = std::env::temp_dir().join(format!("iris-tls-test-{}.pem", std::process::id()));
+		std::fs::write(&bad_path, "not a pem").unwrap();
+		let bad = TlsPaths {
+			ca_cert: bad_path.display().to_string(),
+			..Default::default()
+		};
+		assert!(
+			matches!(build_tls_config(&bad), Err(OllamaError::Tls(ref m)) if m.contains("has no PEM certificates"))
+		);
+		let _ = std::fs::remove_file(&bad_path);
+	}
+
+	#[test]
+	fn configured_client_carries_tls_paths() {
+		let mut settings = Settings::default();
+		settings.ollama_url = "http://127.0.0.1:9".into();
+		settings.ollama_ca_cert = "/tmp/ca.pem".into();
+		settings.ollama_client_cert = "/tmp/cert.pem".into();
+		settings.ollama_client_key = "/tmp/key.pem".into();
+		let client = OllamaClient::configured("https://ollama.example.test:11434", "model", &settings);
+		assert_eq!(client.base_url, "https://ollama.example.test:11434");
+		assert_eq!(client.tls, TlsPaths::from_settings(&settings));
+		assert!(!client.tls.is_empty());
 	}
 
 	#[test]

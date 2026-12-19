@@ -16,7 +16,7 @@ use gtk::{
 
 use crate::accessibility;
 use crate::app::{Shared, populate_modes, refresh_model_label, set_status};
-use crate::ollama::{OllamaClient, OllamaModel};
+use crate::ollama::{OllamaClient, OllamaModel, TlsPaths};
 use crate::settings::{self, Settings};
 use crate::shortcuts;
 use crate::tones;
@@ -710,7 +710,8 @@ pub(crate) fn refresh_models_into(
 	working: &Rc<RefCell<Settings>>,
 ) -> String {
 	let url = settings::normalize_url(&url_entry.text());
-	let client = OllamaClient::new(&url, "");
+	let tls = TlsPaths::from_settings(&working.borrow());
+	let client = OllamaClient::new(&url, "").with_tls(tls);
 	match client.list_models() {
 		Ok(models) => {
 			*models_cache.borrow_mut() = models.clone();
@@ -741,6 +742,18 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 	url_label.add_css_class("field-label");
 	let url_entry = hint_entry("http://127.0.0.1:11434", &snapshot.ollama_url);
 	page.append(&field("Server URL", &url_entry));
+	let ca_entry = hint_entry("Optional CA certificate PEM file", &snapshot.ollama_ca_cert);
+	page.append(&field("Custom CA certificate", &ca_entry));
+	let client_cert_entry = hint_entry(
+		"Optional client certificate chain PEM file",
+		&snapshot.ollama_client_cert,
+	);
+	page.append(&field("Client certificate", &client_cert_entry));
+	let client_key_entry = hint_entry("Optional client private key PEM file", &snapshot.ollama_client_key);
+	page.append(&field("Client private key", &client_key_entry));
+	page.append(&hint(
+		"For a private CA or self-signed HTTPS Ollama server, set the CA certificate PEM file. For client-certificate (mTLS) authentication, set both the client certificate chain and client private key PEM files. Leave all three blank for public HTTPS and plain HTTP.",
+	));
 	let model_row = GtkBox::new(Orientation::Horizontal, 8);
 	let cached = models_cache.borrow().clone();
 	let names: Vec<String> = cached.iter().map(|model| model.name.clone()).collect();
@@ -773,7 +786,16 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 		let model_dropdown = model_dropdown.clone();
 		let connection_label = connection_label.clone();
 		let working = working.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		refresh_button.connect_clicked(move |_| {
+			{
+				let mut settings = working.borrow_mut();
+				settings.ollama_ca_cert = ca_entry.text().trim().to_string();
+				settings.ollama_client_cert = client_cert_entry.text().trim().to_string();
+				settings.ollama_client_key = client_key_entry.text().trim().to_string();
+			}
 			refresh_models_into(
 				&shared,
 				&url_entry,
@@ -797,8 +819,14 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 	}
 	{
 		let url_entry = url_entry.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		updaters.borrow_mut().push(Box::new(move |settings| {
 			settings.ollama_url = settings::normalize_url(&url_entry.text());
+			settings.ollama_ca_cert = ca_entry.text().trim().to_string();
+			settings.ollama_client_cert = client_cert_entry.text().trim().to_string();
+			settings.ollama_client_key = client_key_entry.text().trim().to_string();
 			Ok(())
 		}));
 	}
@@ -835,6 +863,9 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 		let loaded_label = loaded_label.clone();
 		let memory_status = memory_status.clone();
 		let working = working.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		free_button.connect_clicked(move |_| {
 			let url = settings::normalize_url(&url_entry.text());
 			let model = {
@@ -853,7 +884,12 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 				set_status(&memory_status, "Choose a model first.", true);
 				return;
 			}
-			let client = OllamaClient::new(&url, &model);
+			let tls = TlsPaths {
+				ca_cert: ca_entry.text().trim().to_string(),
+				client_cert: client_cert_entry.text().trim().to_string(),
+				client_key: client_key_entry.text().trim().to_string(),
+			};
+			let client = OllamaClient::new(&url, &model).with_tls(tls);
 			match client.unload_model() {
 				Ok(()) => {
 					loaded_label.set_text("Loaded models: none");
@@ -867,11 +903,19 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 		let url_entry = url_entry.clone();
 		let loaded_label = loaded_label.clone();
 		let memory_status = memory_status.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		let check_button = Button::with_label("Check loaded models");
 		memory_row.append(&check_button);
 		check_button.connect_clicked(move |_| {
 			let url = settings::normalize_url(&url_entry.text());
-			let client = OllamaClient::new(&url, "");
+			let tls = TlsPaths {
+				ca_cert: ca_entry.text().trim().to_string(),
+				client_cert: client_cert_entry.text().trim().to_string(),
+				client_key: client_key_entry.text().trim().to_string(),
+			};
+			let client = OllamaClient::new(&url, "").with_tls(tls);
 			match client.running_models() {
 				Ok(models) if models.is_empty() => {
 					loaded_label.set_text("Loaded models: none");
@@ -912,6 +956,9 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 		let action_button = pull_button.clone();
 		let pull_spinner = pull_spinner.clone();
 		let pull_status = pull_status.clone();
+		let ca_entry = ca_entry.clone();
+		let client_cert_entry = client_cert_entry.clone();
+		let client_key_entry = client_key_entry.clone();
 		action_button.clone().connect_clicked(move |_| {
 			let name = pull_entry.text().trim().to_string();
 			if name.is_empty() {
@@ -919,6 +966,11 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 				return;
 			}
 			let url = settings::normalize_url(&url_entry.text());
+			let tls = TlsPaths {
+				ca_cert: ca_entry.text().trim().to_string(),
+				client_cert: client_cert_entry.text().trim().to_string(),
+				client_key: client_key_entry.text().trim().to_string(),
+			};
 			let (tx, rx) = mpsc::channel::<AsyncEvent>();
 			let cancel = Arc::new(AtomicBool::new(false));
 			action_button.set_sensitive(false);
@@ -929,7 +981,7 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 			let tx_done = tx.clone();
 			let model_name = name.clone();
 			std::thread::spawn(move || {
-				let client = OllamaClient::new(&url, "");
+				let client = OllamaClient::new(&url, "").with_tls(tls);
 				let outcome = client
 					.pull_model(&model_name, Some(cancel.as_ref()), move |status| {
 						let _ = tx_progress.send(AsyncEvent::Progress(status.to_string()));

@@ -6,6 +6,7 @@ on:
       - "gtk/**"
       - "scripts/build-linux.sh"
       - "scripts/install-linux.sh"
+      - "scripts/smoke-ui.sh"
       - "docs/linux.md"
       - ".github/workflows/linux.yml"
   pull_request:
@@ -13,6 +14,7 @@ on:
       - "gtk/**"
       - "scripts/build-linux.sh"
       - "scripts/install-linux.sh"
+      - "scripts/smoke-ui.sh"
       - "docs/linux.md"
       - ".github/workflows/linux.yml"
   workflow_dispatch:
@@ -28,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Fedora build dependencies
-        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip gjs
+        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip gjs xorg-x11-server-Xvfb dbus-tools
       - name: Install Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -44,3 +46,5 @@ jobs:
         run: |
           ./dist/iris-linux-x86_64/iris --version
           ./dist/iris-linux-x86_64/iris --help | head -5
+      - name: Run headless GTK UI smoke tests
+        run: dbus-run-session -- xvfb-run -a scripts/smoke-ui.sh

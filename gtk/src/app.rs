@@ -18,7 +18,7 @@ use crate::clipboard;
 use crate::diff::Seg;
 use crate::fix_guard::VerdictKind;
 use crate::learn::{self, AppliedEdit};
-use crate::ollama::{OllamaClient, OllamaModel};
+use crate::ollama::{OllamaClient, OllamaModel, TlsPaths};
 use crate::prompts::Mode;
 use crate::settings::{self, Settings};
 use crate::tones;
@@ -261,7 +261,7 @@ fn start_check(
 	let mode_clone = mode.clone();
 	let input_text = text.clone();
 	std::thread::spawn(move || {
-		let client = OllamaClient::new(&url, &model);
+		let client = OllamaClient::configured(&url, &model, &settings_clone);
 		let result = checker::check_text(
 			&client,
 			&settings_clone,
@@ -416,7 +416,10 @@ fn dialog_settings_client(shared: &Rc<Shared>) -> Result<(OllamaClient, Settings
 	if model.is_empty() {
 		return Err("No Ollama model is selected. Open Settings and choose a model.".into());
 	}
-	Ok((OllamaClient::new(&settings.ollama_url, &model), settings))
+	Ok((
+		OllamaClient::configured(&settings.ollama_url, &model, &settings),
+		settings,
+	))
 }
 
 fn dialog_window(parent: &ApplicationWindow, title: &str, width: i32, height: i32) -> Window {
@@ -877,10 +880,14 @@ fn free_model_memory(shared: &Rc<Shared>, tx: &Sender<UiEvent>) {
 			None
 		} else {
 			state.loaded_model = None;
-			Some((settings::normalize_url(&state.settings.ollama_url), model))
+			Some((
+				settings::normalize_url(&state.settings.ollama_url),
+				model,
+				TlsPaths::from_settings(&state.settings),
+			))
 		}
 	};
-	let Some((url, model)) = target else {
+	let Some((url, model, tls)) = target else {
 		let _ = tx.send(UiEvent::Notice {
 			text: "No model is selected.".into(),
 			error: true,
@@ -889,7 +896,7 @@ fn free_model_memory(shared: &Rc<Shared>, tx: &Sender<UiEvent>) {
 	};
 	let tx = tx.clone();
 	std::thread::spawn(move || {
-		let client = OllamaClient::new(&url, &model);
+		let client = OllamaClient::new(&url, &model).with_tls(tls);
 		let (text, error) = match client.unload_model() {
 			Ok(()) => (format!("Freed {model} from memory."), false),
 			Err(error) => (format!("Could not free model memory: {error}"), true),
@@ -914,7 +921,7 @@ pub fn build_ui(app: &Application) {
 	}
 
 	let settings = Settings::load();
-	let client = OllamaClient::new(&settings.ollama_url, "");
+	let client = OllamaClient::configured(&settings.ollama_url, "", &settings);
 	let (models, model_error) = match client.list_models() {
 		Ok(models) => (models, None),
 		Err(error) => (Vec::new(), Some(error.to_string())),
@@ -1274,18 +1281,17 @@ pub fn build_ui(app: &Application) {
 				if state.busy || minutes == 0 {
 					None
 				} else if state.last_activity.elapsed() >= Duration::from_secs(minutes as u64 * 60) {
-					state
-						.loaded_model
-						.take()
-						.map(|model| (settings::normalize_url(&state.settings.ollama_url), model))
+					let url = settings::normalize_url(&state.settings.ollama_url);
+					let tls = TlsPaths::from_settings(&state.settings);
+					state.loaded_model.take().map(|model| (url, model, tls))
 				} else {
 					None
 				}
 			};
-			if let Some((url, model)) = target {
+			if let Some((url, model, tls)) = target {
 				let tx = tx.clone();
 				std::thread::spawn(move || {
-					let client = OllamaClient::new(&url, &model);
+					let client = OllamaClient::new(&url, &model).with_tls(tls);
 					let (text, error) = match client.unload_model() {
 						Ok(()) => (format!("Freed {model} from memory after idle."), false),
 						Err(error) => (format!("Could not free model memory: {error}"), true),
@@ -1713,6 +1719,16 @@ pub fn build_ui(app: &Application) {
 		let status_label = status_label.clone();
 		glib::timeout_add_local_once(Duration::from_millis(250), move || {
 			crate::setup_ui::open_setup(&window, &shared, &modes_box, &model_label, &status_label);
+		});
+	}
+	// Automated UI smoke tests can exit cleanly after the requested delay.
+	if let Ok(value) = std::env::var("IRIS_EXIT_AFTER_MS")
+		&& let Ok(delay) = value.trim().parse::<u64>()
+	{
+		let app = app.clone();
+		glib::timeout_add_local_once(Duration::from_millis(delay), move || {
+			println!("iris: UI smoke test finished");
+			app.quit();
 		});
 	}
 }

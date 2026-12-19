@@ -44,7 +44,7 @@ Non-goals for the fork:
 | Quick Fix | AT-SPI direct capture/replace through `accessibility.rs` and `focus.rs`, XTest on X11, clipboard fallback | Reads the selected or focused text and replaces it when accessibility is on; falls back safely when an app exposes no accessible text. |
 | Tray and menu | `ksni` StatusNotifierItem and the header Menu button | Provides the upstream menu actions; GNOME needs an AppIndicator extension for the tray icon. |
 | Updates | `updates.rs` checking the fork's GitHub releases, verifying Ed25519 signatures and SHA-256 checksums, and installing the Linux tarball | Downloads, verifies, and atomically replaces `~/.local/bin/iris`; `.github/workflows/release.yml` publishes the tarball, checksum, and Ed25519 signature on `v*` tags. |
-| Remote Ollama TLS | `ureq` with rustls (`tls` feature) and public roots | HTTPS works for remote Ollama URLs without extra system packages. |
+| Remote Ollama TLS | `ureq`/rustls with public roots, optional custom CA PEM, and optional mTLS client cert/key PEM | HTTPS works for local or remote Ollama without extra system packages, including private CAs and client certificates. |
 
 The GTK crate has one main window, Settings, Setup, and insight dialogs.
 `app.rs` owns widgets and spawns one background thread per check or Ollama action.
@@ -74,7 +74,8 @@ CLI options: `--open`, `--quick-fix`, `--install-shortcuts`, `--check`, `--looku
 ### Ollama
 
 - Default URL: `http://127.0.0.1:11434`, overridden by `OLLAMA_HOST` or settings.
-- Ollama URLs accept `http://` and `https://`; HTTPS uses rustls and public root certificates.
+- Ollama URLs accept `http://` and `https://`; HTTPS uses rustls with public root certificates plus optional custom CA and mTLS client certificate/key PEM files.
+- `ollamaCaCert`, `ollamaClientCert`, and `ollamaClientKey` in `settings.json` store optional PEM paths; `--ollama-ca`, `--ollama-client-cert`, and `--ollama-client-key` override them for CLI commands. A client certificate and key must be set together.
 - `GET /api/tags` returns the model list. Models are sorted by name for the picker.
 - `GET /api/version` feeds `--smoke-test`.
 - `POST /api/chat` sends `model`, `messages`, `stream: true`, and `options.temperature` and `options.num_predict`.
@@ -96,6 +97,9 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 ```json
 {
   "ollamaUrl": "http://127.0.0.1:11434",
+  "ollamaCaCert": "",
+  "ollamaClientCert": "",
+  "ollamaClientKey": "",
   "model": "granite3.3:2b",
   "glossary": ["Kubernetes"],
   "styleRules": ["never use exclamation marks"],
@@ -142,6 +146,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 - Test hooks match upstream's `IRIS_*` seams: `IRIS_PREFILL` sets editor text, `IRIS_AUTOCHECK=1` starts a check on launch, and `IRIS_HOME` changes the settings directory.
 - `IRIS_SKIP_SETUP=1` skips the setup wizard, `IRIS_OPEN_SETTINGS=1` opens Settings, `IRIS_OPEN_SETUP=1` opens Setup, and `IRIS_NO_TRAY=1` disables the tray.
 - `IRIS_BACKEND=wayland` keeps the native Wayland backend and disables X11 position restore.
+- `IRIS_EXIT_AFTER_MS` quits cleanly after the delay for headless UI smoke tests; `scripts/smoke-ui.sh` runs the main window, Settings, and Setup under Xvfb in CI and rejects GTK warnings or panics.
 - Context menus and other popovers use the stock GTK theme. The app sets the GTK light color scheme and does not override popover CSS.
 - Network calls go to the configured Ollama URL (HTTP or HTTPS), plus explicit update checks and downloads from GitHub with `curl` when requested or when automatic checks are enabled.
 - `IRIS_UPDATE_BIN` overrides the binary installed by self-update in tests.
@@ -164,7 +169,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 - **Quick Fix on Wayland.** XTest fake keys from XWayland do not reach XWayland windows under GNOME Wayland, even though the XTest extension is advertised. AT-SPI over D-Bus reads and replaces the focused editable text box for GTK, Qt, Chromium/Electron, and other accessible apps on both Wayland and XWayland. XTest remains the X11-session fallback, and the clipboard is the final fallback. AT-SPI `SetTextContents` is verified against the unchanged text before replacing; translations and heavy rewrites are never pasted in place. AT-SPI refuses password fields; the X11 XTest fallback cannot inspect field roles, so excluded apps cover password managers there.
 - **Tap-twice Ctrl and Wayland app ids.** GNOME custom shortcuts cannot bind modifier-only taps, so an embedded GNOME Shell extension watches Ctrl taps and runs `iris --quick-fix`. It also writes the focused window's app id to `$XDG_RUNTIME_DIR/bevry-iris/focus-app`, which lets per-app tones and excluded apps handle native Wayland windows. Removing or changing the chord writes `tap-ctrl-enabled=off` so the extension keeps reporting focus without firing the tap gesture.
 - **Self-update.** Releases publish `iris-linux-<arch>.tar.gz`, its `.sha256`, and its Ed25519 `.sig`. The Updates page and `--install-update` command download all three with `curl`, verify the Ed25519 signature against the embedded `RELEASE_PUBLIC_KEY` and the SHA-256 digest in Rust, unpack with `tar`, check the ELF header, and atomically rename the binary over `~/.local/bin/iris`. Restarting applies it; no password or package manager is needed. The private signing key lives only in the repository secret `IRIS_RELEASE_SIGNING_KEY`; the public key is `gtk/assets/iris-release-public.pem`.
-- **Remote HTTPS Ollama.** `ureq`'s rustls-backed `tls` feature adds HTTPS with public root certificates and no OpenSSL build dependency. A live probe against `https://example.com` reached HTTP and returned Example Domain's 404 page rather than a transport error.
+- **Remote HTTPS Ollama.** `ureq`'s rustls-backed `tls` feature adds HTTPS with public root certificates and no OpenSSL build dependency. Optional custom CA certificates extend the public root store, and client certificate/key PEM files enable mTLS. A live probe against `https://example.com` reached HTTP and returned Example Domain's 404 page rather than a transport error. A local Python TLS server verified custom CA trust, mTLS with the required client certificate, and rejection when the CA or client certificate was missing.
 - **GNOME Shell extension activation.** On GNOME 51 Wayland the running Shell does not discover a newly written user extension and its D-Bus `ReloadExtension` method has no handler (`Missing handler for DBus method ReloadExtension`). `install_gnome_shortcuts` therefore queues the UUID in `org.gnome.shell enabled-extensions` when immediate enable fails and tells the writer to log out and back in. The gesture detector is a pure module tested with `gjs -m`; the focused-app bridge and tap trigger need that re-login before live activation.
 - **Flatpak packaging.** `com.bevry.iris.yml` builds `com.bevry.iris` against GNOME 51 with vendored Cargo crates from `flatpak/cargo-sources.json` and host clipboard tools through `flatpak-spawn --host`. Inside Flatpak, updates defer to `flatpak update`, GNOME shortcuts are installed from a host build, and accessibility follows the host desktop setting because the sandboxed `gsettings` cannot read host dconf. The build was verified locally with `flatpak-builder`, bundle install, `flatpak run --command=iris com.bevry.iris --version`, and `--check-update`.
 - **Release architecture matrix.** The release workflow builds `iris-linux-x86_64.tar.gz` and `iris-linux-aarch64.tar.gz` on GitHub hosted x86_64 and arm64 runners, signs both, and publishes all `.tar.gz`, `.sha256`, and `.sig` assets.
@@ -184,7 +189,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 | GNOME custom shortcuts plus embedded Iris Quick Fix extension | Key chords work through gsettings; the extension adds modifier-only tap-twice Ctrl and Wayland focused-app detection without blocking input globally. | XDG GlobalShortcuts supports modifier-only triggers and focused-app metadata, or the app stops targeting GNOME. |
 | AT-SPI Quick Fix with XTest and clipboard fallbacks | AT-SPI works across Wayland and X11 apps that expose accessibility; XTest covers X11 sessions without accessibility; clipboard always works. | A focused-text portal or standard Linux accessibility replacement API replaces AT-SPI. |
 | Self-update verifies Ed25519 and SHA-256 and replaces `~/.local/bin/iris` | The detached Ed25519 signature authenticates the release archive with a key embedded in the app; SHA-256 catches corruption; no package manager password is needed. | Flatpak, distribution packages, or Sigstore keyless verification take over updates. |
-| rustls HTTPS for remote Ollama | Pure-Rust TLS keeps Fedora packaging simple and protects remote Ollama traffic. | Private CA or client-certificate support becomes required. |
+| rustls HTTPS with custom CA and mTLS for remote Ollama | Pure-Rust TLS keeps Fedora packaging simple, protects remote Ollama traffic, and reads optional CA/client PEM files without extra system packages. | Encrypted PKCS#12 keys, hardware tokens, or system certificate-store integration becomes required. |
 | Queue GNOME extension in `enabled-extensions` when Shell cannot hot-load it | GNOME 51 Wayland cannot activate a freshly copied extension until re-login; queuing makes the next login activate it automatically. | GNOME Shell adds a working extension reload D-Bus handler. |
 | Flatpak manifest with vendored crates and host clipboard forwarding | Gives Fedora users a sandboxed install without host build dependencies; host-managed updates/extension installation are documented limits. | Iris is published on Flathub or the extension can be installed through Flatpak. |
 | x86_64 and aarch64 release matrix | Both supported architectures get the same signed tarball layout. | GitHub removes arm64 hosted runners or another architecture is added. |
@@ -193,5 +198,4 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 ## 6. Open items
 
 - Direct focused-app read and replace in native Wayland apps that expose no AT-SPI editable text interface.
-- Private/self-signed certificate authorities and client certificates for remote HTTPS Ollama.
-- Automated UI tests, a screenshot refresh in CI, and live GNOME Shell extension activation across GNOME versions (the install path queues the extension and needs a logout/login on Wayland).
+- Broader interaction and screenshot UI tests beyond the headless main/Settings/Setup smoke cases, and live GNOME Shell extension activation across GNOME versions (the install path queues the extension and needs a logout/login on Wayland).

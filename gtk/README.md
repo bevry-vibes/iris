@@ -12,7 +12,7 @@ See [docs/linux.md](../docs/linux.md) for install, build, settings, and command-
 - `src/settings_ui.rs`: General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, and About pages.
 - `src/setup_ui.rs`: three-step first-run setup wizard.
 - `src/checker.rs`: protect, prompt, Ollama chat, restore, guard, diff, explanation, and word-guide pipeline.
-- `src/ollama.rs`: Ollama HTTP/HTTPS client for tags, version, chat, generate, pull, and running models.
+- `src/ollama.rs`: Ollama HTTP/HTTPS client for tags, version, chat, generate, pull, and running models, with custom CA and mTLS PEM support.
 - `src/protector.rs`: protected-span masker and restorer.
 - `src/prompts.rs`: Fix, tone, translate, explain, and word-guide prompts.
 - `src/fix_guard.rs`: answer cleanup, off-task guard, and Fix verdict.
@@ -50,4 +50,5 @@ Test hooks:
 - `IRIS_OPEN_SETUP=1` opens Setup at launch.
 - `IRIS_NO_TRAY=1` disables the tray.
 - `IRIS_BACKEND=wayland` forces the native Wayland backend.
+- `IRIS_EXIT_AFTER_MS=<ms>` quits cleanly after the delay for `scripts/smoke-ui.sh` headless UI checks.
 - `IRIS_UPDATE_BIN` overrides the binary installed by self-update.

@@ -123,7 +123,7 @@ The signing step gives your builds a stable identity, so the Accessibility permi
 
 ## Linux (Fedora, GTK, Ollama)
 
-This fork adds the native GTK4 app **Iris** for Fedora Linux in `gtk/` (command `iris`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris. It includes the first-run setup wizard, Settings pages, header menu, tray menu, GNOME shortcuts with a tap-twice Ctrl Quick Fix trigger, direct focused-app Quick Fix through AT-SPI accessibility, automatic translation, word learning, signed updates with Ed25519 and SHA-256 verification, HTTPS Ollama URLs, change explanations, and word guides for definitions, usage, and etymology.
+This fork adds the native GTK4 app **Iris** for Fedora Linux in `gtk/` (command `iris`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris. It includes the first-run setup wizard, Settings pages, header menu, tray menu, GNOME shortcuts with a tap-twice Ctrl Quick Fix trigger, direct focused-app Quick Fix through AT-SPI accessibility, automatic translation, word learning, signed updates with Ed25519 and SHA-256 verification, HTTPS Ollama URLs including custom CA and mTLS client certificates, change explanations, and word guides for definitions, usage, and etymology.
 
 <img src="docs/images/linux.png" width="700" alt="Iris window on Fedora: a draft with grammar errors, the fixed result with removed words struck through and added words in pink, and the status 'Fixed 7 words - 3.6s - granite3.3:2b'.">
 
