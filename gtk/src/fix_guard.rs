@@ -97,6 +97,11 @@ const WRAPPER_TAGS: [&str; 7] = [
 static WRAPPER_TOKEN_RE: LazyLock<Regex> =
 	LazyLock::new(|| Regex::new(r"(?i)</?(?:message|response|rewritten|rewrite|result|output|answer)\s*>").unwrap());
 
+static TRAILING_CHAT_RE: LazyLock<Regex> = LazyLock::new(|| {
+	Regex::new(r"(?i)\s*(?:hope (?:you're|you are) doing (?:well|great|good)|thanks for the update)\s*[.!]*\s*$")
+		.unwrap()
+});
+
 fn starts_with_ci(s: &str, prefix: &str) -> bool {
 	s.get(..prefix.len())
 		.is_some_and(|head| head.eq_ignore_ascii_case(prefix))
@@ -201,6 +206,17 @@ pub fn removing_duplicated_text(text: &str, original: &str) -> String {
 	t.to_string()
 }
 
+/// Trims a chatty sign-off the model added when the writer did not use one.
+pub fn trimming_trailing_chat_filler(text: &str, original: &str) -> String {
+	let draft = fast_trim_whitespace(original);
+	if TRAILING_CHAT_RE.is_match(&draft) {
+		return text.to_string();
+	}
+	let trimmed = TRAILING_CHAT_RE.replace(text, "");
+	let trimmed = fast_trim_whitespace(&trimmed);
+	if trimmed.is_empty() { text.to_string() } else { trimmed }
+}
+
 /// Strips wrappers small models add: preambles, `<message>`/`<response>` tags, code fences,
 /// quotes, stray `/think` markers, and duplicate copies of the whole answer.
 pub fn clean(text: &str, draft: &str) -> String {
@@ -251,6 +267,7 @@ pub fn clean(text: &str, draft: &str) -> String {
 			}
 		}
 	}
+	t = trimming_trailing_chat_filler(&t, &trimmed_draft);
 	removing_duplicated_text(&t, &trimmed_draft)
 }
 
@@ -877,7 +894,8 @@ pub fn finalize_fix(original: &str, restored: &str) -> Verdict {
 
 pub fn finalize_tone(original: &str, restored: &str) -> String {
 	let without_emoji = removing_added_emoji(restored, original);
-	let deduplicated = removing_duplicated_text(&without_emoji, original);
+	let without_filler = trimming_trailing_chat_filler(&without_emoji, original);
+	let deduplicated = removing_duplicated_text(&without_filler, original);
 	let without_dashes = replacing_added_dashes(&deduplicated, original);
 	preserving_outer_whitespace(original, &without_dashes)
 }
@@ -932,6 +950,19 @@ mod tests {
 		assert_eq!(clean("Hey. Hello. Hey. Hello.", "hey hello"), "Hey. Hello.");
 		assert_eq!(clean("<message>\nhello\n</message> /think", "helo"), "hello");
 		assert_eq!(clean("Sure! Here is the rewritten message: hello", "helo"), "hello");
+		assert_eq!(clean("Hello team. Hope you're doing great!", "hey team"), "Hello team.");
+		assert_eq!(clean("Hello team. Thanks for the update.", "hey team"), "Hello team.");
+		assert_eq!(
+			clean(
+				"Hello team. Hope you're doing great!",
+				"Hello team. Hope you're doing great!"
+			),
+			"Hello team. Hope you're doing great!"
+		);
+		assert_eq!(
+			clean("Hope you're doing great!", "hey team"),
+			"Hope you're doing great!"
+		);
 	}
 
 	#[test]
@@ -967,6 +998,21 @@ mod tests {
 		assert_eq!(replacing_added_dashes("one — two", "one two"), "one, two");
 		assert_eq!(replacing_added_dashes("one — two", "one — two"), "one — two");
 		assert_eq!(replacing_added_dashes("9–5", "9-5"), "9–5");
+	}
+
+	#[test]
+	fn trims_added_chat_signoffs_after_emoji_cleanup() {
+		assert_eq!(
+			finalize_tone("hey team", "Hello team. Hope you're doing great! 😊"),
+			"Hello team."
+		);
+		assert_eq!(
+			finalize_tone(
+				"Hello team. Hope you're doing great!",
+				"Hello team. Hope you're doing great!"
+			),
+			"Hello team. Hope you're doing great!"
+		);
 	}
 
 	#[test]

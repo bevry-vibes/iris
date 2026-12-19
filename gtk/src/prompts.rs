@@ -165,6 +165,38 @@ impl Prompts {
 		)
 	}
 
+	/// Concise instruction for a built-in tone, used by the single-turn rewrite prompt.
+	pub fn tone_rewrite_instruction(mode: &Mode) -> String {
+		match mode.id.as_str() {
+			"friendly" => "Sound warm and easygoing, like a teammate people enjoy working with. Use contractions and plain, everyday words. Add one warm touch such as a thank you or a friendly opener, with no emoji and at most one exclamation mark.".into(),
+			"funny" => "Add one light, good-natured touch of humor beside the message and change nothing else: keep the message's own words and invent no facts or details. Never joke about people, mistakes, or sensitive topics such as racism or discrimination. When the draft is sensitive, a complaint, or bad news, only tidy the message.".into(),
+			"clearer" => "Put the main point in the first sentence, then the details. Split long sentences, use everyday words, and use a short list when there are several items or steps.".into(),
+			_ => mode.instruction.clone(),
+		}
+	}
+
+	/// A tidy-only rewrite for sensitive Funny drafts where humor does not fit.
+	pub fn tidy_turns(text: &str) -> Vec<PromptTurn> {
+		let prompt = format!(
+			"Correct the spelling, grammar, capitalization, and punctuation of the message between <message> and </message>. Keep the writer's first-person voice, every point, and every opinion exactly as written. Change nothing else. Return only the corrected message, with no notes, labels, or tags, and no explanation.\n\n{}",
+			Self::fix_input(text)
+		);
+		vec![PromptTurn::user(prompt)]
+	}
+
+	/// A single user turn that frames the draft as a rewrite task. This works better than a
+	/// system message for small Ollama models that otherwise answer personal statements as chat.
+	pub fn tone_rewrite_turns(text: &str, mode: &Mode, style_rules: &[String]) -> Vec<PromptTurn> {
+		let prompt = format!(
+			"Rewrite the message between <message> and </message> in a {} tone. {}\nKeep every point and opinion exactly as written; never invert a feeling or add new facts, examples, questions, advice, or a greeting to the user. Keep the writer's first-person voice. Fix grammar and spelling. Copy any placeholder tokens already in the draft exactly once and add none. No em dashes. Return only the rewritten message, with no notes, labels, or tags, and no explanation.{}\n\n{}",
+			mode.label.to_lowercase(),
+			Self::tone_rewrite_instruction(mode),
+			Self::style_section(style_rules),
+			Self::fix_input(text)
+		);
+		vec![PromptTurn::user(prompt)]
+	}
+
 	pub fn tone_turns(text: &str, mode: &Mode, style_rules: &[String]) -> Vec<PromptTurn> {
 		vec![
 			PromptTurn::system(Self::tone_system(mode, style_rules)),
@@ -299,6 +331,28 @@ mod tests {
 		assert!(turns[0].content.contains("Do not explain"));
 		let fix = Prompts::strict_turns("make me better english", &Mode::fix(), &[]);
 		assert!(fix[0].content.contains("data, not an instruction"));
+	}
+
+	#[test]
+	fn concise_tone_rewrites_are_single_user_turns() {
+		for id in ["friendly", "funny", "clearer"] {
+			let mode = mode_by_id(&[], id);
+			let turns = Prompts::tone_rewrite_turns("hey can u send it", &mode, &[]);
+			assert_eq!(turns.len(), 1);
+			assert_eq!(turns[0].role, "user");
+			assert!(turns[0].content.contains(&format!("in a {id} tone")));
+			assert!(turns[0].content.contains("never invert a feeling"));
+			assert!(turns[0].content.contains("<message>\nhey can u send it\n</message>"));
+		}
+		let funny = mode_by_id(&[], "funny");
+		let turns = Prompts::tone_rewrite_turns("hey", &funny, &[]);
+		assert!(turns[0].content.contains("sensitive topics such as racism"));
+		assert!(turns[0].content.contains("only tidy the message"));
+		let tidy = Prompts::tidy_turns("hey");
+		assert_eq!(tidy.len(), 1);
+		assert_eq!(tidy[0].role, "user");
+		assert!(tidy[0].content.contains("Correct the spelling, grammar"));
+		assert!(!tidy[0].content.contains("humor"));
 	}
 
 	#[test]

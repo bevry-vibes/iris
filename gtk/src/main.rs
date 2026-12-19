@@ -187,7 +187,7 @@ fn resolve_client(settings: &Settings, args: &Args) -> Result<(OllamaClient, Vec
 		.model
 		.clone()
 		.or_else(|| settings.resolved_model(&models.iter().map(|m| m.name.clone()).collect::<Vec<_>>()))
-		.ok_or_else(|| "No Ollama models are installed. Run: ollama pull qwen3:1.7b".to_string())?;
+		.ok_or_else(|| "No Ollama models are installed. Run: ollama pull nemotron-3-nano:4b".to_string())?;
 	Ok((OllamaClient::new(&url, &model).with_tls(tls), models))
 }
 
@@ -261,7 +261,7 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 			if let Some(model) = selected {
 				println!("selected: {model}");
 			} else {
-				println!("selected: none (run: ollama pull qwen3:1.7b)");
+				println!("selected: none (run: ollama pull nemotron-3-nano:4b)");
 			}
 		}
 		return Ok(ExitCode::SUCCESS);
@@ -472,7 +472,7 @@ pub(crate) fn run_quick_fix() -> Result<QuickFixOutcome, String> {
 	let models = client.list_models().map_err(|error| error.to_string())?;
 	let model = settings
 		.resolved_model(&models.iter().map(|m| m.name.clone()).collect::<Vec<_>>())
-		.ok_or_else(|| "No Ollama models are installed. Run: ollama pull qwen3:1.7b".to_string())?;
+		.ok_or_else(|| "No Ollama models are installed. Run: ollama pull nemotron-3-nano:4b".to_string())?;
 	let client = OllamaClient::new(&settings.ollama_url, &model).with_tls(tls);
 	let mode = Mode::fix();
 	let result = checker::check_text(&client, &settings, &text, &mode, false, None, |_| {})

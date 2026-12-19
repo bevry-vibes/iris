@@ -159,9 +159,11 @@ pub fn open_setup(
 	let model_dropdown = DropDown::from_strings(&refs);
 	model_dropdown.set_hexpand(true);
 	if !names.is_empty() {
+		let selected = working.borrow().model.clone();
 		let index = names
 			.iter()
-			.position(|name| name == &working.borrow().model)
+			.position(|name| name == &selected)
+			.or_else(|| crate::settings::preferred_model_index(&names))
 			.unwrap_or(0) as u32;
 		model_dropdown.set_selected(index);
 	}
@@ -179,7 +181,7 @@ pub fn open_setup(
 	connection_status.add_css_class("muted");
 	connection.append(&connection_status);
 	connection.append(&hint(
-		"If the list is empty, install a model in a terminal, for example: ollama pull qwen3:1.7b",
+		"If the list is empty, install a model in a terminal, for example: ollama pull nemotron-3-nano:4b (or a faster qwen3:1.7b)",
 	));
 	{
 		let shared = shared.clone();
@@ -221,7 +223,7 @@ pub fn open_setup(
 	}
 	let pull_row = GtkBox::new(Orientation::Horizontal, 8);
 	let pull_entry = Entry::new();
-	pull_entry.set_placeholder_text(Some("Download a model, for example: qwen3:1.7b"));
+	pull_entry.set_placeholder_text(Some("Download a model, for example: nemotron-3-nano:4b"));
 	pull_entry.set_hexpand(true);
 	let pull_button = Button::with_label("Download");
 	let pull_spinner = Spinner::new();

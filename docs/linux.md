@@ -29,10 +29,12 @@ Install Ollama if it is not installed, then start it and pull a model:
 
 ```bash
 ollama serve
+ollama pull nemotron-3-nano:4b
+# or, for a faster smaller model:
 ollama pull qwen3:1.7b
 ```
 
-`qwen3:1.7b` is a small starting model; larger instruction-tuned models give better grammar fixes and explanations. Tiny 2B models can be fast but make weaker edits.
+`nemotron-3-nano:4b` is recommended for reliable tone rewrites and explanations, especially on personal or sensitive drafts. `qwen3:1.7b` is a faster lightweight option. Tiny `qwen3:0.6b` is too weak for dependable tone rewrites: it may leave drafts nearly unchanged, fix only some typos, or miss the requested tone, so Iris prefers larger known models when no model is explicitly selected.
 The app reads the installed model list from Ollama.
 Open **Settings** to select the model, change the server URL, or refresh the list.
 
@@ -90,7 +92,7 @@ Flatpak limits:
 
 - Add or paste text in the editor. Select part of the text first to check only that part; **Use** replaces the selection.
 - Select **Fix** or a tone: **Professional**, **Friendly**, **Shorter**, **Clearer**, **Funny**, or a custom tone.
-- Press **Fix and rewrite** or `Ctrl+Enter`. Press `Ctrl+R` to try again. Terse English requests such as `help me good english` are repaired to `Help me improve my English.`
+- Press **Fix and rewrite** or `Ctrl+Enter`. Press `Ctrl+R` to try again. Terse English requests such as `help me good english` are repaired to `Help me improve my English.` Funny only tidies sensitive drafts (for example racism, discrimination, illness, or complaints) instead of adding jokes, and a tidy fallback prevents chat replies or off-task errors on hard tone prompts.
 - Read the diff: removed words have a strike-through, added words are bold on pink, and extra spacing separates removed, normal, and added runs so replacements are easier to read.
 - Press **Copy** to copy the answer, or **Use** to put it in the editor.
 - Press **Explain** to see why each change was made and short word notes for the changed words. If you select a sentence in the result first, the whole draft and result are still sent for context, but the request and deterministic fallback focus only on the selected sentence. If the model claims an unlisted word was added or removed, Iris shows an exact change list from the diff instead of the hallucinated explanation.

@@ -697,7 +697,11 @@ pub(crate) fn set_model_dropdown(dropdown: &DropDown, models: &[OllamaModel], se
 	let names: Vec<String> = models.iter().map(|model| model.name.clone()).collect();
 	let refs: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
 	dropdown.set_model(Some(&gtk::StringList::new(&refs)));
-	let index = names.iter().position(|name| name == selected).unwrap_or(0) as u32;
+	let index = names
+		.iter()
+		.position(|name| name == selected)
+		.or_else(|| crate::settings::preferred_model_index(&names))
+		.unwrap_or(0) as u32;
 	dropdown.set_selected(index);
 }
 
@@ -765,7 +769,11 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 	let model_dropdown = DropDown::from_strings(&refs);
 	model_dropdown.set_hexpand(true);
 	if !names.is_empty() {
-		let index = names.iter().position(|name| name == &snapshot.model).unwrap_or(0) as u32;
+		let index = names
+			.iter()
+			.position(|name| name == &snapshot.model)
+			.or_else(|| crate::settings::preferred_model_index(&names))
+			.unwrap_or(0) as u32;
 		model_dropdown.set_selected(index);
 	}
 	let refresh_button = Button::with_label("Refresh models");
@@ -779,6 +787,10 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 	connection_label.set_xalign(0.0);
 	connection_label.add_css_class("muted");
 	page.append(&connection_label);
+	let guidance = hint(
+		"For tone rewrites, use a capable instruction model: nemotron-3-nano:4b is recommended for quality, and qwen3:1.7b is a faster lightweight choice. Tiny 0.6B models often miss tone changes or rely on the tidy fallback.",
+	);
+	page.append(&guidance);
 	{
 		let shared = shared.clone();
 		let url_entry = url_entry.clone();
@@ -932,7 +944,7 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 
 	page.append(&heading("Pull a model"));
 	let pull_row = GtkBox::new(Orientation::Horizontal, 8);
-	let pull_entry = hint_entry("For example: qwen3:1.7b", "");
+	let pull_entry = hint_entry("For example: nemotron-3-nano:4b", "");
 	let pull_button = Button::with_label("Pull");
 	let pull_spinner = Spinner::new();
 	pull_spinner.set_visible(false);
@@ -962,7 +974,11 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 		action_button.clone().connect_clicked(move |_| {
 			let name = pull_entry.text().trim().to_string();
 			if name.is_empty() {
-				set_status(&pull_status, "Enter a model name, for example qwen3:1.7b.", true);
+				set_status(
+					&pull_status,
+					"Enter a model name, for example nemotron-3-nano:4b.",
+					true,
+				);
 				return;
 			}
 			let url = settings::normalize_url(&url_entry.text());

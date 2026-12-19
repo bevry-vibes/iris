@@ -132,7 +132,7 @@ Requirements: Fedora Linux with `gtk4-devel`, Rust 1.100 (from `rust-toolchain.t
 ```bash
 sudo dnf install gtk4-devel pkgconf-pkg-config gcc
 ollama serve          # in another terminal, if Ollama is not running as a service
-ollama pull qwen3:1.7b
+ollama pull nemotron-3-nano:4b
 (cd gtk && cargo test)
 scripts/build-linux.sh
 scripts/install-linux.sh

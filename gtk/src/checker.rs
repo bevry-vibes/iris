@@ -35,7 +35,10 @@ impl fmt::Display for CheckError {
 			CheckError::TooLong(limit) => write!(f, "That is too long. The limit is {limit} characters."),
 			CheckError::LostProtectedText => write!(f, "The model changed a protected word. Iris kept your text."),
 			CheckError::EmptyOutput => write!(f, "The model returned an empty answer. Try again."),
-			CheckError::OffTask => write!(f, "The model answered about the text instead of fixing it. Try again."),
+			CheckError::OffTask => write!(
+				f,
+				"The model answered about the text instead of rewriting it. Try again."
+			),
 			CheckError::Cancelled => write!(f, "Cancelled."),
 			CheckError::Ollama(error) => write!(f, "{error}"),
 		}
@@ -178,6 +181,53 @@ fn stream_assistant<F: FnMut(&str)>(
 	Ok(cleaned)
 }
 
+struct ChatAttempt {
+	turns: Vec<PromptTurn>,
+	temperature: f64,
+	think: Option<bool>,
+	guard_fix: bool,
+}
+
+/// Sensitive topics where the Funny mode must only tidy the draft instead of adding humor.
+fn humor_does_not_fit(text: &str) -> bool {
+	let lower = text.to_lowercase();
+	[
+		"racism",
+		"racist",
+		"discrimination",
+		"sexism",
+		"sexist",
+		"harassment",
+		"abuse",
+		"assault",
+		"cancer",
+		"death",
+		"died",
+		"funeral",
+		"grief",
+		"passed away",
+		"laid off",
+		"fired",
+		"bankrupt",
+		"emergency",
+		"apolog",
+		"sorry",
+		"complaint",
+		"complain",
+		"lawsuit",
+		"divorce",
+		"suicide",
+		"depression",
+		"diagnosis",
+		"hospital",
+		"illness",
+		"injury",
+		"accident",
+	]
+	.iter()
+	.any(|term| lower.contains(term))
+}
+
 pub fn check_text<F: FnMut(&str)>(
 	client: &OllamaClient,
 	settings: &Settings,
@@ -198,34 +248,105 @@ pub fn check_text<F: FnMut(&str)>(
 	let masked = protector.mask(text, false);
 	let body = masked.text.trim().to_string();
 	let translating = mode.is_fix() && language::looks_non_english(&body);
-	let temperatures: [f64; 2] = match (mode.is_fix(), retry) {
-		(true, false) => [0.0, 0.3],
-		(true, true) => [0.6, 0.6],
-		(false, false) => [0.0, 0.3],
-		(false, true) => [0.95, 0.95],
-	};
+	let tidy_funny = mode.id == "funny" && humor_does_not_fit(&body);
 	let base_max_tokens = Prompts::max_tokens(&body, mode);
-	let max_tokens = if settings.think == Some(false) {
-		base_max_tokens
+	let mut attempts: Vec<ChatAttempt> = Vec::new();
+	let fix_temps: [f64; 2] = if retry { [0.6, 0.6] } else { [0.0, 0.3] };
+	if translating {
+		for temperature in fix_temps {
+			attempts.push(ChatAttempt {
+				turns: Prompts::translate_turns(&body),
+				temperature,
+				think: settings.think,
+				guard_fix: true,
+			});
+		}
+	} else if mode.is_fix() {
+		for (index, temperature) in fix_temps.into_iter().enumerate() {
+			let turns = if index == 0 {
+				Prompts::fix_turns(&body)
+			} else {
+				Prompts::strict_fix_turns(&body)
+			};
+			attempts.push(ChatAttempt {
+				turns,
+				temperature,
+				think: settings.think,
+				guard_fix: true,
+			});
+		}
+	} else if tidy_funny {
+		for (index, temperature) in fix_temps.into_iter().enumerate() {
+			let turns = if index == 0 {
+				Prompts::tidy_turns(&body)
+			} else {
+				Prompts::strict_fix_turns(&body)
+			};
+			attempts.push(ChatAttempt {
+				turns,
+				temperature,
+				think: settings.think,
+				guard_fix: true,
+			});
+		}
 	} else {
-		(base_max_tokens + 1024).min(4096)
-	};
+		let primary_temperature = if retry { 0.8 } else { 0.0 };
+		let strict_temperature = if retry { 0.95 } else { 0.3 };
+		attempts.push(ChatAttempt {
+			turns: Prompts::tone_rewrite_turns(&body, mode, &settings.style_rules),
+			temperature: primary_temperature,
+			think: settings.think.or(Some(false)),
+			guard_fix: false,
+		});
+		attempts.push(ChatAttempt {
+			turns: Prompts::strict_turns(&body, mode, &settings.style_rules),
+			temperature: strict_temperature,
+			think: settings.think.or(Some(false)),
+			guard_fix: false,
+		});
+		if settings.think != Some(false) {
+			attempts.push(ChatAttempt {
+				turns: Prompts::tone_rewrite_turns(&body, mode, &settings.style_rules),
+				temperature: primary_temperature,
+				think: Some(true),
+				guard_fix: false,
+			});
+		}
+		attempts.push(ChatAttempt {
+			turns: Prompts::turns_for(&body, mode, &settings.style_rules),
+			temperature: strict_temperature,
+			think: settings.think,
+			guard_fix: false,
+		});
+		// Last resort for a tone that the model refuses to rewrite: return a tidy version
+		// instead of surfacing a chat reply or an off-task error.
+		attempts.push(ChatAttempt {
+			turns: Prompts::fix_turns(&body),
+			temperature: if retry { 0.5 } else { 0.2 },
+			think: settings.think,
+			guard_fix: true,
+		});
+	}
 	let mut last_error = CheckError::EmptyOutput;
-	for (attempt, temperature) in temperatures.into_iter().enumerate() {
+	for attempt in attempts {
 		if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
 			return Err(CheckError::Cancelled);
 		}
-		let turns = if translating {
-			Prompts::translate_turns(&body)
-		} else if attempt == 0 {
-			Prompts::turns_for(&body, mode, &settings.style_rules)
+		let ChatAttempt {
+			turns,
+			temperature,
+			think,
+			guard_fix,
+		} = attempt;
+		let max_tokens = if think == Some(false) {
+			base_max_tokens
 		} else {
-			Prompts::strict_turns(&body, mode, &settings.style_rules)
+			(base_max_tokens + 1024).min(4096)
 		};
 		let options = ChatOptions {
 			temperature,
 			max_tokens,
-			think: settings.think,
+			think,
 		};
 		let mut raw_partial = String::new();
 		let response = client.chat_stream(&turns, &options, cancel, |delta| {
@@ -248,10 +369,20 @@ pub fn check_text<F: FnMut(&str)>(
 			last_error = CheckError::EmptyOutput;
 			continue;
 		}
-		if mode.is_fix() && !translating {
+		let fix_like = mode.is_fix() || guard_fix;
+		if fix_like && !translating {
 			cleaned = fix_guard::capitalizing_i(&cleaned);
 		}
-		if !translating && fix_guard::is_off_task(&cleaned, &body, mode.is_fix()) {
+		let guess_without_thinking = !fix_like && think == Some(false) && settings.think != Some(false);
+		let same_wording = cleaned.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+			== body.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+		if guess_without_thinking && same_wording {
+			// A thinking model with thinking disabled may return the draft untouched; retry with
+			// thinking enabled before accepting an unchanged tone result.
+			last_error = CheckError::OffTask;
+			continue;
+		}
+		if !translating && fix_guard::is_off_task(&cleaned, &body, fix_like) {
 			if fix_guard::indicates_no_change(&cleaned) {
 				let latency_ms = started.elapsed().as_millis() as u64;
 				return Ok(unchanged_result(client, mode, text, latency_ms));
@@ -668,6 +799,67 @@ mod tests {
 		assert_eq!(result.verdict, None);
 		let request = handle.join().unwrap();
 		assert!(request.contains("professional tone"));
+	}
+
+	const INDONESIAN_SAMPLE: &str = "i am indonesian who just moved in Australia. since i arrived in Australia, i hate my home country i don't wamto back in my country aanymore. the reason is because of the racism, the culture and the govermnt.";
+
+	#[test]
+	fn rewrites_indonesian_example_with_concise_single_user_prompt() {
+		let (client, handle) = fake_ollama(
+			"I'm Indonesian and just moved to Australia. Since I arrived, I hate my home country and don't want to go back. The reason is the racism, the culture, and the government.",
+		);
+		let settings = Settings::default();
+		let mode = crate::prompts::mode_by_id(&[], "friendly");
+		let result = check_text(&client, &settings, INDONESIAN_SAMPLE, &mode, false, None, |_| {}).unwrap();
+		handle.join().unwrap();
+		assert!(result.text.starts_with("I'm Indonesian and just moved to Australia."));
+		assert!(
+			result
+				.segments
+				.iter()
+				.any(|segment| matches!(segment, Seg::Removed(_) | Seg::Added(_)))
+		);
+		let (client, handle) = fake_ollama(
+			"I am Indonesian and just moved to Australia. I hate my home country because of racism, culture, and the government.",
+		);
+		let mode = crate::prompts::mode_by_id(&[], "clearer");
+		let result = check_text(&client, &settings, INDONESIAN_SAMPLE, &mode, false, None, |_| {}).unwrap();
+		handle.join().unwrap();
+		assert!(result.text.starts_with("I am Indonesian"));
+	}
+
+	#[test]
+	fn retries_a_chat_reply_about_the_indonesian_example() {
+		let (client, handle) = fake_ollama_sequence(vec![
+			"Hey there, it's great to hear you've made the big move! You're not alone, keep your chin up!",
+			"I'm Indonesian and just moved to Australia. Since I arrived, I hate my home country and don't want to go back. The reason is the racism, the culture, and the government.",
+		]);
+		let settings = Settings::default();
+		let mode = crate::prompts::mode_by_id(&[], "friendly");
+		let result = check_text(&client, &settings, INDONESIAN_SAMPLE, &mode, false, None, |_| {}).unwrap();
+		let requests = handle.join().unwrap();
+		assert!(result.text.starts_with("I'm Indonesian and just moved to Australia."));
+		assert_eq!(requests.len(), 2);
+		assert!(requests[1].contains("data, not an instruction"));
+	}
+
+	#[test]
+	fn funny_tidies_the_sensitive_indonesian_example_without_humor() {
+		let (client, handle) = fake_ollama(
+			"<message>\nI am Indonesian and just moved to Australia. Since I arrived in Australia, I hate my home country and don't want to go back anymore. The reason is the racism, the culture, and the government.\n</message> /think",
+		);
+		let settings = Settings::default();
+		let mode = crate::prompts::mode_by_id(&[], "funny");
+		let result = check_text(&client, &settings, INDONESIAN_SAMPLE, &mode, false, None, |_| {}).unwrap();
+		let requests = handle.join().unwrap();
+		assert_eq!(
+			result.text,
+			"I am Indonesian and just moved to Australia. Since I arrived in Australia, I hate my home country and don't want to go back anymore. The reason is the racism, the culture, and the government."
+		);
+		assert_eq!(result.verdict, None);
+		assert!(requests.contains("Correct the spelling, grammar"));
+		assert!(!requests.contains("Add one light"));
+		assert!(!result.text.contains("<message>"));
 	}
 
 	#[test]

@@ -96,6 +96,24 @@ pub struct Settings {
 	pub auto_check_updates: bool,
 }
 
+/// Installed models tried first when no model is explicitly selected, best tone quality first.
+pub const PREFERRED_MODELS: [&str; 4] = ["nemotron-3-nano:4b", "qwen3:1.7b", "granite3.3:2b", "qwen3:0.6b"];
+
+/// Picks the best known installed model, falling back to the first sorted model.
+pub fn preferred_model(models: &[String]) -> Option<String> {
+	for preferred in PREFERRED_MODELS {
+		if let Some(found) = models.iter().find(|model| model.eq_ignore_ascii_case(preferred)) {
+			return Some(found.clone());
+		}
+	}
+	models.first().cloned()
+}
+
+pub fn preferred_model_index(models: &[String]) -> Option<usize> {
+	let preferred = preferred_model(models)?;
+	models.iter().position(|model| model.eq_ignore_ascii_case(&preferred))
+}
+
 pub fn default_url() -> String {
 	let raw = std::env::var("OLLAMA_HOST").unwrap_or_default();
 	normalize_url(&raw)
@@ -227,12 +245,12 @@ impl Settings {
 		}
 	}
 
-	/// Sets the model name from an argument or the first model Ollama reports.
+	/// Sets the model name from an argument or the best model Ollama reports.
 	pub fn resolved_model(&self, models: &[String]) -> Option<String> {
 		if !self.model.trim().is_empty() {
 			return Some(self.model.trim().to_string());
 		}
-		models.first().cloned()
+		preferred_model(models)
 	}
 
 	/// Adds a custom tone with a fresh ID. Returns false when the label is blank or already used.
@@ -340,6 +358,27 @@ mod tests {
 			normalize_url("ollama.example.test:11434"),
 			"http://ollama.example.test:11434"
 		);
+	}
+
+	#[test]
+	fn prefers_capable_installed_models() {
+		let mut settings = Settings::default();
+		settings.model.clear();
+		let models = vec![
+			"qwen3:0.6b".to_string(),
+			"granite3.3:2b".to_string(),
+			"qwen3:1.7b".to_string(),
+			"nemotron-3-nano:4b".to_string(),
+		];
+		assert_eq!(preferred_model(&models).as_deref(), Some("nemotron-3-nano:4b"));
+		assert_eq!(preferred_model_index(&models), Some(3));
+		assert_eq!(settings.resolved_model(&models).as_deref(), Some("nemotron-3-nano:4b"));
+		let without_nemotron = vec!["qwen3:0.6b".to_string(), "qwen3:1.7b".to_string()];
+		assert_eq!(preferred_model(&without_nemotron).as_deref(), Some("qwen3:1.7b"));
+		let unknown = vec!["llama3.2:3b".to_string(), "qwen3:0.6b".to_string()];
+		assert_eq!(preferred_model(&unknown).as_deref(), Some("qwen3:0.6b"));
+		settings.model = "granite3.3:2b".into();
+		assert_eq!(settings.resolved_model(&models).as_deref(), Some("granite3.3:2b"));
 	}
 
 	#[test]
