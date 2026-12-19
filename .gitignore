@@ -1,3 +1,72 @@
+# 2026 December 3
+# https://github.com/bevry/base
+
+# System Files
+**/.DS_Store
+
+# Temp Files
+**/.docpad.db
+**/*.log
+**/*.cpuprofile
+**/*.heapsnapshot
+
+# Editor Files
+.c9/
+.vscode/
+
+# Yarn Files
+.yarn/*
+!.yarn/releases
+!.yarn/plugins
+!.yarn/sdks
+!.yarn/versions
+.pnp.*
+.pnp/
+
+# Private Files
+.env
+.idea
+.cake_task_cache
+
+# Build Caches
+build/
+bower_components/
+node_modules/
+.next/
+
+# Agent State
+.crush/
+.zcode/
+.codewhale/
+.kilo/
+
+# -------------------------------------
+# CDN Inclusions, Git Exclusions
+
+# Build Outputs
+**/out.*
+**/*.out.*
+**/out/
+**/output/
+*compiled*
+edition*/
+coffeejs/
+coffee/
+es5/
+es2015/
+esnext/
+docs/
+
+# =====================================
+# CUSTOM
+
+.now
+
+# Upstream Iris tracking: the README and docs images live in docs/.
+!docs/
+!docs/**
+
+# Upstream Iris build and local-only files
 .build/
 build/
 .swiftpm/
@@ -24,3 +93,6 @@ dist/
 
 # llama.cpp built or fetched from scripts/llama/PIN (scripts/llama/build-stripped.sh)
 Vendor/llama.cpp/
+
+# Linux GTK build output (scripts/build-linux-gtk.sh stages here)
+gtk/target/

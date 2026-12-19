@@ -1,0 +1,13 @@
+# build.md
+
+Local application of the bevry-vibes skills [build.md](https://github.com/bevry-vibes/skills/blob/main/build.md) — see the upstream [local tweaks pattern](https://github.com/bevry-vibes/skills#local-tweaks-pattern).
+
+## this project's tweaks
+
+- Upstream Iris keeps its macOS Swift/Xcode build and Windows PowerShell build unchanged. The Fedora Linux app is additional and lives in `gtk/`.
+- The Fedora Linux toolchain is pinned by the repository `rust-toolchain.toml` (Rust 1.100.0), and CI uses the same pinned toolchain through rustup in a `fedora:45` container.
+- The Fedora Linux app uses Rust with `gtk4-rs`. Install `gtk4-devel`, `pkgconf-pkg-config`, and `gcc` before building. The crate has `gtk/rustfmt.toml` with hard tabs.
+- Build the release app with `scripts/build-linux-gtk.sh`. The script stages `dist/iris-gtk-linux-<arch>/iris-gtk` with its desktop entry, icon, licence files, and link to the Linux guide, then writes `dist/iris-gtk-linux-<arch>.tar.gz` and `dist/iris-gtk-linux-<arch>.tar.gz.sha256`.
+- Install for a user with `scripts/install-linux-gtk.sh`. It writes the binary to `$PREFIX/bin/iris-gtk` (default `~/.local/bin`), the desktop entry to `$XDG_DATA_HOME/applications/com.bevry.iris-gtk.desktop`, and the icon to `$XDG_DATA_HOME/icons/hicolor/512x512/apps/com.bevry.iris-gtk.png`.
+- The GTK window keeps its application icon and desktop entry under the ID `com.bevry.iris-gtk`. Tray integration and login autostart are open items, not part of the first Linux release.
+- The Fedora app is validated locally with `(cd gtk && cargo test --locked)`, `scripts/build-linux-gtk.sh`, and a live Ollama check on Fedora 45. A GitHub Actions workflow is deferred until a token with `workflow` scope is available.

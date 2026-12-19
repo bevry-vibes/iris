@@ -1,0 +1,36 @@
+# AGENTS.md
+
+This project conforms to Bevry's skills.
+Reference their remote URLs only — do not pull their contents into this file.
+When a referenced skill applies with your project's tweaks, the local `<name>.md` file at this repo root references the remote URL and lists the tweaks underneath;
+this process is documented in the upstream repo's [local tweaks pattern](https://github.com/bevry-vibes/skills#local-tweaks-pattern).
+
+- https://github.com/bevry-vibes/skills/blob/main/policy.md — **applies.** Bevry's AI policy, mandating which AIs are permitted
+- https://github.com/bevry-vibes/skills/blob/main/secrets.md — **applies.** Secrets come only from their documented locations; never probe for them, print them, or commit them
+- https://github.com/bevry-vibes/skills/blob/main/author.md — **applies.** Authorship: identities, the co-author and assisted-by trailers, and signing — human commits sign through 1Password, agent-made commits are never signed
+- https://github.com/bevry-vibes/skills/blob/main/commits.md — **applies.** Commit hygiene and the release flow: version bump, draft the notes, the annotated `<version>` tag carries them, and the workflow publishes the release with the tag's message as the body
+- https://github.com/bevry-vibes/skills/blob/main/conventions.md — **applies.** The bevry/base config files, the wrapping rule (break for meaning, never for width), the writing style, and splat naming
+- https://github.com/bevry-vibes/skills/blob/main/plans.md — **applies.** Cross-harness plan recording in `.plans/`
+- https://github.com/bevry-vibes/skills/blob/main/design.md — **applies.** Evergreen decisions live in `DESIGN.md`; dated history lives in `.plans/`
+- [build.md](./build.md) — **applies**, with this project's tweaks (Fedora GTK build, packaging, and artifact names; upstream macOS and Windows build scripts stay unchanged)
+- [license.md](./license.md) — **applies**, with this project's tweaks (upstream Iris is MIT; new work in this fork is RPL-1.5)
+- https://github.com/bevry-vibes/skills/blob/main/automate.md — **does not apply.** This fork adds a Fedora Linux GTK app and does not use macOS automation permissions
+- https://github.com/bevry-vibes/skills/blob/main/cloudflare.md — **does not apply.** The project has no Cloudflare Workers, CMS, or Relay
+- https://github.com/bevry-vibes/skills/blob/main/emdash.md — **does not apply.** The project has no CMS
+- https://github.com/bevry-vibes/skills/blob/main/python.md — **does not apply.** The new work uses Rust and GTK4; the upstream Python feed script is inherited unchanged
+- https://github.com/bevry-vibes/skills/blob/main/powershell.md — **does not apply.** The new work uses Rust and Bash on Fedora; the upstream Windows scripts are inherited unchanged
+- https://github.com/bevry-vibes/skills/blob/main/zig.md — **does not apply.** The project uses Rust, Swift, and GTK
+- https://github.com/bevry-vibes/skills/blob/main/zcode.md — **does not apply.** The harness is OpenCode
+- https://github.com/bevry-vibes/skills/blob/main/minimax.md — **does not apply.** The model is DeepSeek
+
+## project rules
+
+- Read [DESIGN.md](DESIGN.md) before changing architecture, the Ollama protocol, or the check pipeline.
+- The Linux app lives in `gtk/` and uses Rust with `gtk4-rs`. Do not add a Python, Node, or web runtime for the GTK app.
+- Keep the upstream macOS, Windows, Swift, and GPUI code unchanged unless the Linux work requires a change.
+- Build the Fedora app with `scripts/build-linux-gtk.sh`. Run tests with `(cd gtk && cargo test --locked)`.
+- Send model requests only to the Ollama URL in the user's settings. Do not add cloud APIs, accounts, analytics, or telemetry.
+- Keep the prompts, protected-text rules, Fix guard, and word diff aligned with upstream `Sources/IrisCore`. Update tests with each rule change.
+- Store user settings in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`). Do not commit local settings files.
+- Fedora build dependencies are `gtk4-devel`, `pkgconf-pkg-config`, and `gcc`. Document any new system package in `docs/linux-gtk.md`.
+- Keep the test hooks `IRIS_GTK_PREFILL`, `IRIS_GTK_AUTOCHECK`, and `IRIS_GTK_HOME` stable for UI screenshots and headless checks.
