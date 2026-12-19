@@ -7,6 +7,8 @@ on:
       - "scripts/build-linux.sh"
       - "scripts/install-linux.sh"
       - "scripts/smoke-ui.sh"
+      - "scripts/visual-ui.sh"
+      - "scripts/visual-baselines/**"
       - "docs/linux.md"
       - ".github/workflows/linux.yml"
   pull_request:
@@ -15,6 +17,8 @@ on:
       - "scripts/build-linux.sh"
       - "scripts/install-linux.sh"
       - "scripts/smoke-ui.sh"
+      - "scripts/visual-ui.sh"
+      - "scripts/visual-baselines/**"
       - "docs/linux.md"
       - ".github/workflows/linux.yml"
   workflow_dispatch:
@@ -30,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Fedora build dependencies
-        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip gjs xorg-x11-server-Xvfb dbus-daemon libglvnd-gles
+        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip gjs xorg-x11-server-Xvfb dbus-daemon libglvnd-gles ImageMagick google-noto-sans-vf-fonts
       - name: Install Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -48,3 +52,20 @@ jobs:
           ./dist/iris-linux-x86_64/iris --help | head -5
       - name: Run headless GTK UI smoke tests
         run: xvfb-run -a scripts/smoke-ui.sh
+      - name: Run headless GTK visual regression tests
+        run: xvfb-run -a -s "-screen 0 1280x800x24" scripts/visual-ui.sh
+  extension:
+    name: extension (Fedora ${{ matrix.fedora }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["43", "44", "45"]
+    container: fedora:${{ matrix.fedora }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install gjs
+        run: dnf install -y gjs
+      - name: Run GNOME extension gesture and focus-bridge tests
+        run: gjs -m gtk/gnome-extension/gesture.test.mjs

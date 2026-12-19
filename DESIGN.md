@@ -33,9 +33,9 @@ Non-goals for the fork:
 | Upstream Windows app | Rust GPUI with Swift `iris-brain` and llama.cpp | Inherited unchanged from `imaxisXD/iris`. |
 | Fedora Linux app | Rust crate `gtk/` (`iris`) with `gtk4-rs` | GTK4 is native on Fedora and avoids the macOS/Windows-only GPUI brain. |
 | Fedora inference | Ollama HTTP API at the configured URL | Ollama provides local model management and a stable chat API on Fedora without a Swift toolchain. |
-| HTTP client | `ureq` with `serde_json` | Small blocking client for local HTTP and streaming NDJSON. |
+| HTTP client | `ureq` with `serde_json` and rustls | Small blocking client for local or HTTPS Ollama and streaming NDJSON. |
 | Fedora packaging | `scripts/build-linux.sh`, `scripts/install-linux.sh`, desktop entry, and Flatpak manifest `com.bevry.iris.yml` | Mirrors the upstream script style and the Bevry build skill; Flatpak packages the same binary with vendored Cargo sources and host clipboard forwarding. |
-| CI | `.github/workflows/linux.yml` on `fedora:45` | Checks tests, release build, and binary smoke checks on the target distribution. |
+| CI | `.github/workflows/linux.yml` on `fedora:45` plus a `fedora:43`–`45` extension matrix | Checks tests, release build, binary smoke, headless UI flow, screenshot regressions, and the embedded extension on the target distribution and recent GNOME releases. |
 | Settings UI | `settings_ui.rs` with a sidebar and nine pages | Matches the upstream Settings topics on GTK4. |
 | Setup wizard | `setup_ui.rs` three-step wizard | Covers first-run accessibility, Ollama connection and model choice, and practice. |
 | Insights | `Explain` and `Word guide` dialogs plus CLI flags | Explains changes and gives definitions, usage guidance, and etymology through Ollama. |
@@ -88,7 +88,7 @@ CLI options: `--open`, `--quick-fix`, `--install-shortcuts`, `--check`, `--looku
 - The stream is NDJSON. `message.content` deltas go to the UI; `message.thinking` deltas are ignored for display.
 - If Ollama rejects the `think` field, the client retries once without it.
 - Errors from HTTP status codes and JSON `error` fields become user-visible messages.
-- The client speaks plain HTTP. The documented setup uses a local URL.
+- HTTPS uses rustls with public roots plus optional custom CA and client-certificate/key PEM files; the default remains a local `http://127.0.0.1:11434` server.
 
 ### Settings
 
@@ -146,7 +146,9 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 - Test hooks match upstream's `IRIS_*` seams: `IRIS_PREFILL` sets editor text, `IRIS_AUTOCHECK=1` starts a check on launch, and `IRIS_HOME` changes the settings directory.
 - `IRIS_SKIP_SETUP=1` skips the setup wizard, `IRIS_OPEN_SETTINGS=1` opens Settings, `IRIS_OPEN_SETUP=1` opens Setup, and `IRIS_NO_TRAY=1` disables the tray.
 - `IRIS_BACKEND=wayland` keeps the native Wayland backend and disables X11 position restore.
-- `IRIS_EXIT_AFTER_MS` quits cleanly after the delay for headless UI smoke tests; `scripts/smoke-ui.sh` runs the main window, Settings, and Setup under Xvfb in CI and rejects GTK warnings or panics.
+- `IRIS_EXIT_AFTER_MS` quits cleanly after the delay for headless UI smoke tests; `scripts/smoke-ui.sh` runs the main window, Settings, and Setup under Xvfb in CI, drives Check → Use, and rejects GTK warnings or panics.
+- `IRIS_UI_TEST_FIX`/`IRIS_UI_TEST_FLOW` drive the mocked Check → Use assertion in `scripts/smoke-ui.sh` and the checked-result visual baseline; `IRIS_UI_TEST_HOLD=1` keeps that run open until `IRIS_EXIT_AFTER_MS` so it can be captured.
+- `scripts/visual-ui.sh` pins Noto Sans 11, Adwaita, animations off, and the cairo renderer, then compares main, checked-result, Settings, and Setup screenshots with `scripts/visual-baselines/*.png` (ImageMagick RMSE at most 0.03) under a 1280x800 Xvfb screen. CI installs `ImageMagick` and `google-noto-sans-vf-fonts` and runs this suite after the smoke tests.
 - Context menus and other popovers use the stock GTK theme. The app sets the GTK light color scheme and does not override popover CSS.
 - Network calls go to the configured Ollama URL (HTTP or HTTPS), plus explicit update checks and downloads from GitHub with `curl` when requested or when automatic checks are enabled.
 - `IRIS_UPDATE_BIN` overrides the binary installed by self-update in tests.
@@ -160,6 +162,9 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 - **Thinking default.** `think: false` made small `qwen3` answers worse in local tests. The default is `None` so the model keeps its normal behavior; the setting remains available for speed.
 - **Small model quality.** `qwen3:0.6b` only changed one word in a local test, while `granite3.3:2b` fixed the full sentence in 3.6 s but produced awkward terse-imperative output (`Help me with good English.`) and invented grammar labels in explanations. The docs and setup placeholders now suggest `qwen3:1.7b` and recommend larger models for quality; `short_english_request` deterministically repairs terse English requests (`help me good english` → `Help me improve my English.`), and explanation guards prevent invented changes.
 - **UI interaction coverage.** `scripts/smoke-ui.sh` isolates D-Bus and `IRIS_HOME`, boots the main window, Settings, and Setup under Xvfb, and drives a Check → Use flow with `IRIS_UI_TEST_FIX`/`IRIS_UI_TEST_FLOW` to verify the editor receives the applied result.
+- **Visual UI regression coverage.** `scripts/visual-ui.sh` captures the main window, a mocked checked result after Use, Settings, and Setup under Xvfb and compares them to checked-in PNG baselines with RMSE at most 0.03. Baselines are deterministic with pinned fonts, Adwaita, animations off, cairo rendering, and an isolated `IRIS_HOME`; local Fedora 45 runs and a clean `fedora:45` container both compared at RMSE 0.
+- **Native Wayland without AT-SPI is scoped out.** Investigation of `org.freedesktop.portal.RemoteDesktop` v2 on GNOME 51 confirmed keyboard injection (`NotifyKeyboardKeycode`/`NotifyKeysym`) and device selection, but every RemoteDesktop session requires a desktop consent dialog (or a single-use restore token) and portal input cannot inspect field roles or detect password fields. Automating Ctrl+A/C/V through it would read secrets and needs manual approval each session, so apps without an editable AT-SPI interface keep the explicit clipboard fallback.
+- **GNOME extension compatibility tests.** Pure helpers in `gtk/gnome-extension/gesture.js` cover the tap-twice Ctrl state machine, left/right Ctrl matching, the focus bridge, and the trigger marker; `gjs -m gtk/gnome-extension/gesture.test.mjs` runs in CI on Fedora 43, 44, and 45 (GNOME 49–51 era), while the Rust tests assert `metadata.json` declares GNOME Shell 45–51. Live Shell activation was verified on GNOME 51; older Shells share the same ESM extension API but are not live-login tested in headless CI.
 - **UI automation on Xwayland.** GTK4 window updates are visible to `import -window <id>` after focus changes, and test hooks give stable screenshots without input injection.
 - **Stock GTK menus.** Custom popover CSS caused an unreadable context menu and then a doubled border. The app now sets the GTK light color scheme, removes popover CSS, and lets GTK draw stock menus.
 - **Window geometry on Wayland.** GNOME Wayland places new windows under the pointer and gives clients no position API. The app uses XWayland (`GDK_BACKEND=x11`) and saves the X11 root rectangle with `x11rb` on close. The next launch restores the rectangle and clamps it to the current root screen. Native Wayland cannot restore position.
@@ -190,6 +195,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 | Stock GTK menus and light color scheme | Stock widgets keep correct borders and behavior; the light scheme keeps text readable on the paper UI. | The app adopts a full libadwaita theme. |
 | GNOME custom shortcuts plus embedded Iris Quick Fix extension | Key chords work through gsettings; the extension adds modifier-only tap-twice Ctrl and Wayland focused-app detection without blocking input globally. | XDG GlobalShortcuts supports modifier-only triggers and focused-app metadata, or the app stops targeting GNOME. |
 | AT-SPI Quick Fix with XTest and clipboard fallbacks | AT-SPI works across Wayland and X11 apps that expose accessibility; XTest covers X11 sessions without accessibility; clipboard always works. | A focused-text portal or standard Linux accessibility replacement API replaces AT-SPI. |
+| No portal keyboard automation for native Wayland apps without AT-SPI | RemoteDesktop portal input is role-blind (could read password fields) and requires per-session consent; the explicit clipboard fallback is safe. | A focused-text portal exposes field roles and persistent per-app grants. |
 | Self-update verifies Ed25519 and SHA-256 and replaces `~/.local/bin/iris` | The detached Ed25519 signature authenticates the release archive with a key embedded in the app; SHA-256 catches corruption; no package manager password is needed. | Flatpak, distribution packages, or Sigstore keyless verification take over updates. |
 | rustls HTTPS with custom CA and mTLS for remote Ollama | Pure-Rust TLS keeps Fedora packaging simple, protects remote Ollama traffic, and reads optional CA/client PEM files without extra system packages. | Encrypted PKCS#12 keys, hardware tokens, or system certificate-store integration becomes required. |
 | Queue GNOME extension in `enabled-extensions` when Shell cannot hot-load it | GNOME 51 Wayland cannot activate a freshly copied extension until re-login; queuing makes the next login activate it automatically. | GNOME Shell adds a working extension reload D-Bus handler. |
@@ -199,5 +205,5 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 
 ## 6. Open items
 
-- Direct focused-app read and replace in native Wayland apps that expose no AT-SPI editable text interface.
-- Broader interaction and screenshot UI tests beyond the headless main/Settings/Setup smoke cases, and live GNOME Shell extension activation across GNOME versions (the install path queues the extension and needs a logout/login on Wayland).
+- Native Wayland apps that expose no AT-SPI editable text interface stay on the clipboard fallback; role-blind portal keyboard automation is intentionally not implemented.
+- Live GNOME Shell extension activation on GNOME 45–50 and for the tap-twice gesture: metadata declares 45–51 and gjs tests run on Fedora 43–45, but headless CI cannot log into a Shell session, and the install path still queues the extension for the next login on Wayland.

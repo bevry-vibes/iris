@@ -66,3 +66,26 @@ export class GestureDetector {
         return false;
     }
 }
+
+export function parseTapTriggerEnabled(value) {
+    const normalized = String(value ?? '').trim().toLowerCase();
+    return normalized !== 'off' && normalized !== 'false' && normalized !== '0';
+}
+
+export function resolveFocusAppId(win) {
+    let appId = '';
+    if (win) {
+        const candidates = [];
+        for (const method of ['get_gtk_application_id', 'get_sandboxed_app_id', 'get_wm_class']) {
+            try {
+                if (typeof win[method] === 'function')
+                    candidates.push(win[method]());
+            } catch (_error) {}
+        }
+        appId = candidates.find(value => typeof value === 'string' && value.trim().length > 0) ?? '';
+    }
+    const lower = appId.toLowerCase();
+    if (lower === 'iris' || lower === 'com.bevry.iris' || lower.includes('bevry-iris'))
+        return '';
+    return appId;
+}

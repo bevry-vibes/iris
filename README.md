@@ -173,6 +173,7 @@ The GTK app talks to Ollama at `http://127.0.0.1:11434` by default (HTTP or HTTP
 ## Known limits
 
 - Built for English. Other languages are translated to English rather than corrected.
+- On Wayland, apps that expose no AT-SPI editable text box use the clipboard Quick Fix fallback; Iris does not automate input through the role-blind RemoteDesktop portal.
 - Slack may paste a linked @mention back as plain text.
 - Pasting uses the ⌘A and ⌘V key positions of a QWERTY keyboard.
 - Iris's models are trained from Google's Gemma 4, under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms). Read them before rolling Iris out to a team.

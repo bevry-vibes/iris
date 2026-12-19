@@ -16,6 +16,7 @@ It uses Ollama as the local model backend and keeps the upstream macOS and Windo
 - A running Ollama server and at least one installed model.
 - For direct focused-app Quick Fix and Wayland app detection: accessibility enabled. Setup and Settings › Shortcuts have an **Enable accessibility** button.
 - For the default tap-twice Ctrl Quick Fix trigger and native Wayland app detection: GNOME Shell 45 through 51 with the **Iris Quick Fix** extension installed by **Install GNOME shortcuts**.
+- Optional for local UI tests: `xorg-x11-server-Xvfb`, `dbus-daemon`, `ImageMagick`, and `google-noto-sans-vf-fonts` (the visual suite pins Noto Sans 11).
 
 ## Install dependencies on Fedora
 
@@ -52,6 +53,7 @@ iris
 `scripts/build-linux.sh` builds the release binary, stages it in `dist/iris-linux-<arch>/`, and writes `dist/iris-linux-<arch>.tar.gz` with a `.sha256` file.
 `scripts/install-linux.sh` installs the binary to `~/.local/bin/iris`, the desktop entry to `~/.local/share/applications/com.bevry.iris.desktop`, and the icon to the hicolor icon theme.
 Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
+Run the headless UI smoke suite with `xvfb-run -a scripts/smoke-ui.sh` and the screenshot regression suite with `xvfb-run -a -s '-screen 0 1280x800x24' scripts/visual-ui.sh`. After an intentional UI change, recompute the checked-in baselines with `IRIS_UPDATE_VISUAL=1 xvfb-run -a -s '-screen 0 1280x800x24' scripts/visual-ui.sh` and inspect the updated PNGs under `scripts/visual-baselines/`.
 
 The `release` GitHub Actions workflow builds Linux tarballs for x86_64 and aarch64 on tags matching `v*`, signs each tarball with Ed25519 (`openssl pkeyutl`), verifies it against `gtk/assets/iris-release-public.pem`, and attaches every `.tar.gz`, `.tar.gz.sha256`, and `.tar.gz.sig` file to the GitHub release. The private key is stored only in the repository secret `IRIS_RELEASE_SIGNING_KEY`.
 
@@ -119,7 +121,7 @@ Quick Fix fixes the selected text, or the whole focused text box, with the **Fix
 
 1. **AT-SPI accessibility** reads the focused editable text box and its selection. It works for X11, XWayland, and native Wayland apps that expose their accessibility tree (GTK, Qt, Chromium/Electron apps with accessibility enabled, and others).
 2. **XTest** is a fallback for X11 sessions without accessibility. GNOME Wayland blocks XTest input injection to XWayland apps, so it is skipped on Wayland sessions.
-3. **Clipboard** is the final fallback: copy the text first, run Quick Fix, then paste the result.
+3. **Clipboard** is the final fallback: copy the text first, run Quick Fix, then paste the result. Iris intentionally does not automate copy/paste with `xdg-desktop-portal` RemoteDesktop input because that portal cannot check whether focus is a password field and requires a desktop permission prompt for each session.
 
 Safety rules match upstream Iris:
 
@@ -215,6 +217,9 @@ Environment variables:
 - `IRIS_OPEN_SETTINGS`: open Settings at launch, for tests.
 - `IRIS_OPEN_SETUP`: open Setup at launch, for tests.
 - `IRIS_EXIT_AFTER_MS=<ms>`: quit cleanly after the delay and print `UI smoke test finished`, for headless UI tests.
+- `IRIS_UI_TEST_FIX`: mocked fixed text for the Check → Use UI test flow.
+- `IRIS_UI_TEST_FLOW=1`: click Check, wait for the mocked result, click Use, and verify the editor.
+- `IRIS_UI_TEST_HOLD=1`: keep the mocked Check → Use run open until `IRIS_EXIT_AFTER_MS` so tests can screenshot the checked result.
 
 ## How it works
 
@@ -232,8 +237,9 @@ The `gtk/` crate has these modules:
 - `diff.rs` computes the word diff, changed-word count, and changed-word pairs.
 - `tones.rs` owns tone order, hidden tones, defaults, and per-app starting tones.
 - `shortcuts.rs` parses shortcuts and the TapCtrl trigger, installs GNOME custom shortcuts, and writes the embedded GNOME Shell extension.
-- `gnome-extension/` holds the Iris Quick Fix GNOME Shell extension (`extension.js`, `metadata.json`, pure `gesture.js`, and `gesture.test.mjs`) that detects tap-twice Ctrl and writes the focused app id for Wayland. Run the gesture tests with `gjs -m gtk/gnome-extension/gesture.test.mjs`; CI runs them too.
+- `gnome-extension/` holds the Iris Quick Fix GNOME Shell extension (`extension.js`, `metadata.json`, pure `gesture.js`, and `gesture.test.mjs`) that detects tap-twice Ctrl and writes the focused app id for Wayland. `gesture.js` also holds the pure focus-bridge app id selection and trigger-marker parsing. Run the tests with `gjs -m gtk/gnome-extension/gesture.test.mjs`; CI runs them on Fedora 43, 44, and 45, and the Rust tests assert `metadata.json` covers GNOME Shell 45–51.
 - `scripts/smoke-ui.sh` boots the main window, Settings, and Setup under a headless display (Xvfb in CI), runs a Check → Use interaction flow, isolates its D-Bus session and config, and fails on GTK warnings or panics.
+- `scripts/visual-ui.sh` captures the main window, the checked result after Use, Settings, and Setup under Xvfb with pinned fonts and compares them with `scripts/visual-baselines/*.png` using ImageMagick RMSE (threshold 0.03).
 - `accessibility.rs` reads and replaces focused text through AT-SPI over D-Bus, skips password fields and excluded apps, and checks that the field is unchanged before replacing.
 - `focus.rs` chooses AT-SPI, the X11 XTest fallback, or the clipboard fallback.
 - `clipboard.rs` reads, writes, and notifies through `wl-clipboard`, `xsel`, or `xclip`.
@@ -254,11 +260,11 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 
 ## Limits
 
-- AT-SPI direct Quick Fix needs accessibility enabled and an app that exposes an editable text interface. Some native Wayland apps and games expose no accessible text box; those fall back to the clipboard.
+- AT-SPI direct Quick Fix needs accessibility enabled and an app that exposes an editable text interface. Some native Wayland apps and games expose no accessible text box; those fall back to the clipboard. The `org.freedesktop.portal.RemoteDesktop` v2 input portal on GNOME 51 cannot inspect field roles (so it cannot avoid password fields) and asks for permission each session, so Iris does not use it to automate copy/paste.
 - XTest synthetic keys do not work for XWayland apps under GNOME Wayland; XTest is only used on X11 sessions. X11 XTest cannot tell a password field from a normal field, so keep password managers in **Settings › Apps** on X11 sessions without accessibility.
 - Tap-twice Ctrl and native Wayland focused-app detection need the Iris Quick Fix GNOME Shell extension (GNOME Shell 45–51). Without it, per-app tones and excluded apps match X11/XWayland window classes and AT-SPI application names.
 - Per-app tones and excluded apps match app ids, window classes, or AT-SPI application names.
-- GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris --install-shortcuts`. On GNOME Wayland the running Shell cannot load a freshly written extension; it is queued in `org.gnome.shell enabled-extensions`, so log out and back in once to activate tap-twice Ctrl and action the focused-app bridge. The gesture state machine is covered by `gjs` unit tests; live extension activation requires that re-login.
+- GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris --install-shortcuts`. On GNOME Wayland the running Shell cannot load a freshly written extension; it is queued in `org.gnome.shell enabled-extensions`, so log out and back in once to activate tap-twice Ctrl and action the focused-app bridge. The gesture, focus-bridge, and trigger-marker helpers are covered by `gjs` tests on Fedora 43–45 (GNOME 49–51), and `metadata.json` declares GNOME Shell 45–51; live Shell activation has been verified on GNOME 51 and requires that re-login.
 - The GNOME top bar shows the tray icon only with an AppIndicator extension. The header **Menu** button always has the same actions.
 - The GTK app talks to an HTTP or HTTPS Ollama URL. HTTPS uses `ureq` with rustls and public root certificates. Private/self-signed CAs and client-certificate (mTLS) authentication are supported with PEM files in Settings › Model & memory or `--ollama-ca`, `--ollama-client-cert`, and `--ollama-client-key`. Private keys are read from disk and never copied into settings. Flatpak builds can only read PEM files inside the sandbox, such as files placed under `~/.var/app/com.bevry.iris/config/`.
 - Input is limited to 6000 characters per check, matching upstream Iris.

@@ -5,6 +5,8 @@ import {
     TAP_MAX_GAP_MS,
     TAP_MAX_HOLD_MS,
     isControlKey,
+    parseTapTriggerEnabled,
+    resolveFocusAppId,
 } from './gesture.js';
 
 function assert(condition, message) {
@@ -77,4 +79,33 @@ function tap(detector, key, downAt, hold = 80) {
 }
 
 assert(isControlKey(CONTROL_L) && isControlKey(CONTROL_R) && !isControlKey(0x0061), 'control key helpers');
+
+// Focus bridge picks the first non-empty app id and hides Iris itself.
+{
+    const window = {
+        get_gtk_application_id() { return 'org.gnome.Nautilus'; },
+        get_sandboxed_app_id() { return 'org.gnome.Nautilus.Devel'; },
+        get_wm_class() { return 'org.gnome.Nautilus'; },
+    };
+    assert(resolveFocusAppId(window) === 'org.gnome.Nautilus', 'GTK app id has priority');
+    const fallback = {
+        get_gtk_application_id() { throw new Error('not GTK'); },
+        get_sandboxed_app_id() { return '   '; },
+        get_wm_class() { return 'firefox'; },
+    };
+    assert(resolveFocusAppId(fallback) === 'firefox', 'falls back to window class');
+    assert(resolveFocusAppId({ get_gtk_application_id() { return 'iris'; } }) === '', 'hides iris');
+    assert(resolveFocusAppId({ get_gtk_application_id() { return 'com.bevry.iris'; } }) === '', 'hides app id');
+    assert(resolveFocusAppId({ get_gtk_application_id() { return 'bevry-iris-sandbox'; } }) === '', 'hides fork ids');
+    assert(resolveFocusAppId(null) === '', 'no focus window');
+}
+
+// Tap trigger marker parsing treats missing or unrecognized values as enabled.
+{
+    for (const value of [undefined, null, '', 'on', '1', 'true', 'yes'])
+        assert(parseTapTriggerEnabled(value), `trigger enabled for ${String(value)}`);
+    for (const value of ['off', 'false', '0', ' OFF ', '\tFalse\n'])
+        assert(!parseTapTriggerEnabled(value), `trigger disabled for ${JSON.stringify(value)}`);
+}
+
 console.log('gesture tests passed');

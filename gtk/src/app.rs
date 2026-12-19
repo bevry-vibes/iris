@@ -1767,6 +1767,7 @@ pub fn build_ui(app: &Application) {
 		});
 	}
 	// Automated UI interaction test: click Check, wait for the result, click Use, verify editor.
+	// IRIS_UI_TEST_HOLD keeps the window open after the assertion for screenshots.
 	if std::env::var_os("IRIS_UI_TEST_FLOW").is_some() {
 		let app_check = app.clone();
 		let check_button = check_button.clone();
@@ -1784,16 +1785,20 @@ pub fn build_ui(app: &Application) {
 			use_button_click.emit_clicked();
 		});
 		let expected = std::env::var("IRIS_UI_TEST_FIX").unwrap_or_default();
+		let hold = std::env::var_os("IRIS_UI_TEST_HOLD").is_some();
 		let app_done = app.clone();
 		let input = input.clone();
 		glib::timeout_add_local_once(Duration::from_millis(800), move || {
 			let actual = text_of(&input);
 			if actual.trim() == expected.trim() {
 				println!("iris: UI interaction test passed: check -> use -> {actual}");
+				if !hold {
+					app_done.quit();
+				}
 			} else {
 				eprintln!("iris: UI interaction test FAILED: expected {expected:?}, got {actual:?}");
+				app_done.quit();
 			}
-			app_done.quit();
 		});
 		let _ = app_check;
 	}

@@ -10,7 +10,12 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import { GestureDetector, isControlKey } from './gesture.js';
+import {
+    GestureDetector,
+    isControlKey,
+    parseTapTriggerEnabled,
+    resolveFocusAppId,
+} from './gesture.js';
 
 function now_ms() {
     return GLib.get_monotonic_time() / 1000;
@@ -30,8 +35,7 @@ function tapTriggerEnabled() {
         const [ok, bytes] = GLib.file_get_contents(marker);
         if (!ok)
             return true;
-        const value = new TextDecoder('utf-8').decode(bytes).trim().toLowerCase();
-        return value !== 'off' && value !== 'false' && value !== '0';
+        return parseTapTriggerEnabled(new TextDecoder('utf-8').decode(bytes));
     } catch (_error) {
         return true;
     }
@@ -113,27 +117,7 @@ export default class IrisQuickFixExtension extends Extension {
     }
 
     _writeFocus() {
-        let appId = '';
-        const win = global.display.focus_window;
-        if (win) {
-            const candidates = [];
-            try {
-                if (win.get_gtk_application_id)
-                    candidates.push(win.get_gtk_application_id());
-            } catch (_error) {}
-            try {
-                if (win.get_sandboxed_app_id)
-                    candidates.push(win.get_sandboxed_app_id());
-            } catch (_error) {}
-            try {
-                if (win.get_wm_class)
-                    candidates.push(win.get_wm_class());
-            } catch (_error) {}
-            appId = candidates.find(value => typeof value === 'string' && value.trim().length > 0) ?? '';
-        }
-        const lower = appId.toLowerCase();
-        if (lower === 'iris' || lower === 'com.bevry.iris' || lower.includes('bevry-iris'))
-            appId = '';
+        const appId = resolveFocusAppId(global.display.focus_window);
         try {
             GLib.mkdir_with_parents(focusDirectory(), 0o700);
             GLib.file_set_contents(focusPath(), appId);

@@ -439,7 +439,19 @@ mod tests {
 	fn embeds_a_valid_extension_metadata() {
 		let metadata: serde_json::Value = serde_json::from_str(EXTENSION_METADATA).unwrap();
 		assert_eq!(metadata["uuid"], EXTENSION_UUID);
+		let versions: Vec<&str> = metadata["shell-version"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|value| value.as_str().unwrap())
+			.collect();
+		for version in ["45", "46", "47", "48", "49", "50", "51"] {
+			assert!(versions.contains(&version), "missing GNOME Shell {version}");
+		}
+		assert_eq!(metadata["session-modes"], serde_json::json!(["user"]));
 		assert!(EXTENSION_JS.contains("captured-event"));
 		assert!(EXTENSION_JS.contains("GestureDetector"));
+		assert!(EXTENSION_JS.contains("resolveFocusAppId"));
+		assert!(EXTENSION_JS.contains("parseTapTriggerEnabled"));
 	}
 }

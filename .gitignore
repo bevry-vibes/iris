@@ -96,3 +96,6 @@ Vendor/llama.cpp/
 
 # Linux build output (scripts/build-linux.sh stages here)
 gtk/target/
+
+# Visual regression failure captures (scripts/visual-ui.sh writes these)
+/visual-*.png
