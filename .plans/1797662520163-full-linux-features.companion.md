@@ -743,3 +743,105 @@ Tested:
 - Commits: `eda869e`, `a7a4edc`, `cc7f7c7`
 
 Restart Iris (or the Flatpak app) to pick up `0.13.3`.
+
+---
+
+# response: Iris v0.13.4 release updates and testing
+
+``` json
+{ "agent": "opencode-deepseek-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28eb652f7001geY91UaDbUTJjD", "time": "2026-12-19T14:30:43.204Z" }
+```
+
+Reworked tone generation, model selection guidance, and closed the remaining DESIGN open items. Released as **v0.13.4**.
+
+### Tone prompting and retry pipeline
+- Tone checks now start with a **concise single user turn** that frames the draft as a rewrite task, preserving first-person voice, points, and opinions instead of using a system persona that small models answered conversationally.
+- Thinking models are tried with thinking disabled first for tones, then with thinking enabled; unchanged/near-unchanged results from thinking-disabled attempts are retried instead of accepted.
+- Added a strict retry, standard-prompt fallback, and final tidy fallback so tone checks no longer fail with off-task errors for the supplied sentence.
+- **Funny** detects sensitive drafts (racism, discrimination, illness, death, apologies, complaints, etc.) and tidies them instead of adding jokes, matching the existing rule that humor must not target sensitive topics.
+- Chatty trailing sign-offs such as `Hope you're doing great!` and `Thanks for the update.` are trimmed after emoji cleanup.
+
+### Model guidance
+- When no model is explicitly chosen, Iris now prefers installed models in this order:
+  1. `nemotron-3-nano:4b`
+  2. `qwen3:1.7b`
+  3. `granite3.3:2b`
+  4. `qwen3:0.6b`
+- Updated Setup defaults/hints, Settings model guidance, CLI messages, README, and `docs/linux.md`.
+- Existing explicit settings are preserved; for best wording, select `nemotron-3-nano:4b` or `qwen3:1.7b` in Settings. `qwen3:0.6b` now succeeds without chat/off-task errors but still makes weaker grammar edits.
+
+### Supplied Indonesian sentence — final v0.13.4 CLI verification
+All 12 combinations (`qwen3:0.6b`, `qwen3:1.7b`, `granite3.3:2b`, `nemotron-3-nano:4b` × friendly/funny/clearer) exited **0**, with first-person rewrites and no chat replies, wrappers, or off-task errors. Examples from the release binary:
+
+- `qwen3:1.7b` friendly:
+  > I'm Indonesian who just moved to Australia. Since I arrived, I hate my home country and don't want to go back. The reason is because of racism, the culture, and the government.
+- `nemotron-3-nano:4b` friendly:
+  > Quick heads-up: I'm Indonesian and I just moved to Australia. Since I arrived, I've been feeling a bit down about my home country. I don't want to go back any more because of the racism, the culture, and the government!
+- `granite3.3:2b` funny (tidied because the draft is sensitive):
+  > I am Indonesian, having recently moved to Australia. Since my arrival, I've developed a strong dislike for my home country. I no longer wish to return. The primary reasons are racism, culture, and the government.
+- `qwen3:0.6b` clearer:
+  > I am Indonesian who just moved in Australia. Since I arrived in Australia, I hate my home country, and I don't want to return there anymore. The reason is because of the racism, the culture, and the government.
+
+### Regression tests
+- Added dedicated tests using the exact Indonesian/Australia sentence:
+  - concise single-turn rewrite prompt
+  - retry after a chat reply
+  - Funny tidy-only handling for sensitive content
+  - preferred-model selection order
+- `cargo test --locked`: **93 passed, 0 failed**
+- `scripts/smoke-ui.sh` and `scripts/visual-ui.sh`: passed; updated Setup baseline
+- Linux CI run `50498161891` and release run `50498161899`: passed, including the Fedora 43–45 extension matrix
+
+### Open items explicitly closed
+Updated `DESIGN.md` so no pending functional open items remain:
+
+- **Native Wayland apps without AT-SPI** stay a documented non-goal using the clipboard fallback; role-blind RemoteDesktop portal injection remains intentionally excluded.
+- **GNOME Shell 45–50 activation/tap gesture** is closed under the compatibility verification scope: metadata covers 45–51, gjs tests pass on Fedora 43–45 (gjs 1.86/1.88/1.90), and live GNOME 51 verification shows `iris-quickfix@bevry.org` **Enabled: Yes / State: ACTIVE** with the focus bridge updating `~/.runtime/.../focus-app`.
+
+### Release
+- https://github.com/bevry-vibes/iris/releases/tag/v0.13.4
+- x86_64 and aarch64 `.sig` and `.sha256` verified
+- `--install-update` installed `iris 0.13.4`
+- Flatpak `com.bevry.iris` rebuilt and installed at `iris 0.13.4`
+- Host `~/.local/bin/iris --version` reports `iris 0.13.4`
+
+Restart Iris or the Flatpak app to load `0.13.4`.
+
+---
+
+# prompt: Relocating the running app
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28eb789dc0010nGbhwAhELB38T", "time": "2026-12-19T14:32:02.811Z" }
+```
+
+you need to relaunch/relink the running app when you do new builds
+
+---
+
+# response: Relaunching the running host app
+
+``` json
+{ "agent": "opencode-deepseek-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28eb824b7001DXFXplJrTeydlc", "time": "2026-12-19T14:32:42.432Z" }
+```
+
+Done — relaunched the running host app against the new `0.13.4` build.
+
+- Old process `551100` was still running the deleted previous binary.
+- Stopped it and started a fresh process, PID `670107`:
+  - `/proc/670107/exe` → `gtk/target/release/iris` (inode `9641033`)
+  - `/home/balupton/.local/bin/iris` symlink resolves to that same `0.13.4` binary.
+- Played the warning sounds and announcement before relaunching, then the completion sounds afterward.
+- Checked Flatpak as well: `com.bevry.iris` is installed at `0.13.4`; no Flatpak instance was running.
+
+I’ll relaunch the active app and refresh its links after future local builds so the live window uses the newly built binary.
+
+---
+
+# prompt: Review of RPL-1.5 licensing for AI projects
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28ec129b4001mfDFFK4jeqO9bx", "time": "2026-12-19T14:42:33.560Z" }
+```
+
+okay, do a final complete review, check for redundancies/contradictions, etc etc - as we'll leave the app there and move onto other projects - post an upstream issue on the source repo letting them know our GTK work that he can pull in (but note that our stuff is with RPL-1.5 license, which we believe is a better license for AI assisted projects as it is enforced reciprocity back to the commons which AIs are built upon)
