@@ -28,3 +28,5 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 - The release workflow publishes `iris-gtk-linux-x86_64.tar.gz` with its `.tar.gz.sha256` and Ed25519 `.tar.gz.sig` assets on `v*` tags.
 - `gjs -m gtk/gnome-extension/gesture.test.mjs` passes for the tap-twice Ctrl state machine.
 - HTTPS client probe reached `https://example.com` through rustls (HTTP error response, not a transport error).
+- Release workflow `v0.11.0` published `iris-gtk-linux-x86_64.tar.gz`, `.sha256`, and `.sig`; OpenSSL verified the signature and `--install-update` downloaded, verified, and installed the real release into a test path (`iris-gtk 0.11.0`).
+- The GNOME extension install queued `iris-quickfix@bevry.org` in `org.gnome.shell enabled-extensions` on GNOME 51 Wayland; activation awaits logout/login.

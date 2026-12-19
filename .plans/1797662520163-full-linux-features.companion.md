@@ -294,3 +294,43 @@ Native Wayland still blocks focused-app capture and key injection; Quick Fix the
 ```
 
 make sure you follow the automate.md instructions on playing sounds before and after you do automations that may interfere with my manual computer use
+
+---
+
+# response: Fedora GTK updates and automation improvements
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28d6024490011vTDuNPpE17l3j", "time": "2026-12-19T08:16:57.939Z" }
+```
+
+Implemented the remaining Fedora GTK gaps and pushed to `bevry-vibes/iris` (`main` at `aa0f19a`).
+
+### Added
+- **Focused-app Quick Fix**
+  - Reads selected text or the whole focused text box through AT-SPI on Wayland/XWayland and replaces it in place.
+  - Refuses password fields and excluded apps.
+  - Leaves unchanged text alone, copies translations/heavy rewrites for review instead of replacing, and checks the field is still focused and unchanged before replacing.
+  - Keeps XTest as the X11-session fallback and clipboard as the final fallback.
+  - Fixed `wl-copy`/`xsel` write waits so daemonized clipboard owners cannot hang Quick Fix.
+- **Tap Ctrl twice Quick Fix**
+  - `TapCtrl` is now the default Quick Fix shortcut, with a one-time `shortcutVersion` migration.
+  - Added the embedded `iris-quickfix@bevry.org` GNOME Shell extension for GNOME 45–51.
+  - Extension also shares the focused app id so per-app tones and excluded apps work for native Wayland windows.
+  - Added accessibility controls to Setup and Settings, plus `iris-gtk --install-shortcuts`.
+- **Verified self-update**
+  - Matches Linux release tarball and `.sha256` assets, verifies SHA-256 with `sha2`, unpacks with `tar`, checks the ELF header, and atomically installs over `~/.local/bin/iris-gtk`.
+  - Settings › Updates now has **Install update** with progress/errors.
+  - Added `.github/workflows/release.yml` for `v*` tags using the annotated tag message for release notes.
+- **Docs and automation cues**
+  - Updated `docs/linux-gtk.md`, `DESIGN.md`, `README.md`, `AGENTS.md`, `build.md`, `gtk/README.md`, and the plan/companion.
+  - Added local `automate.md` tweaks documenting the three warning beeps, spoken announcement, and completion/success beeps for Fedora GUI automation, and used those cues for the latest live tests.
+
+### Verification
+- `cargo test --locked`: **68 passed, 0 failed**.
+- Release build/package succeeded; installed symlink `~/.local/bin/iris-gtk` points to the updated release binary.
+- Live AT-SPI test replaced focused zenity text directly and kept focus; accessibility and clipboard were restored afterward.
+- Wayland clipboard fallback completed without hanging and left the focused window untouched.
+- `--install-shortcuts` tested in isolated temp dirs for `TapCtrl` and chord modes.
+- Latest CI passed: https://github.com/bevry-vibes/iris/actions/runs/50463921578
+
+I did not enable the extension or install shortcuts in your live GNOME session. To activate tap-twice Ctrl, open **Settings › Shortcuts → Install GNOME shortcuts**, or run `iris-gtk --install-shortcuts`. Self-update requires a GitHub release with the published Linux assets; no `v*` tag was pushed yet.
