@@ -47,4 +47,4 @@ jobs:
           ./dist/iris-linux-x86_64/iris --version
           ./dist/iris-linux-x86_64/iris --help | head -5
       - name: Run headless GTK UI smoke tests
-        run: xvfb-run -a dbus-run-session -- scripts/smoke-ui.sh
+        run: xvfb-run -a scripts/smoke-ui.sh

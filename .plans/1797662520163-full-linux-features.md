@@ -20,6 +20,7 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 9. **Flatpak, aarch64, and Iris naming.** Rename the package, binary, CLI, desktop entry, app ID, Flatpak ID, env hooks, docs, and release assets from `iris-gtk` to `iris`; add the Flatpak manifest and vendored Cargo sources; extend the release workflow to build and sign x86_64 and aarch64 tarballs.
 10. **Custom TLS and UI smoke tests.** Add optional CA certificate and mTLS client certificate/key PEM paths in Settings, Setup, CLI, and rustls setup; add certificate fixtures and a Flatpak Cargo-sources generator; add `IRIS_EXIT_AFTER_MS` and `scripts/smoke-ui.sh` headless GTK tests under Xvfb in CI.
 11. **Ground model explanations in the diff.** Strengthen the explain prompt against invented grammar categories and unlisted word removals; validate that every listed change is named and no unlisted additions/removals are claimed, falling back to an exact deterministic change list.
+12. **Terse-request repair and UI interaction coverage.** Deterministically repair short English requests like `help me good english` to `Help me improve my English.`, point model guidance at `qwen3:1.7b`, and extend `scripts/smoke-ui.sh` with a mocked Check → Use interaction test.
 
 ## verification
 
@@ -40,5 +41,6 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 - Live granite CLI on `help me good english --explain` shows the exact diff change list (help -> Help capitalization, added with, english -> English capitalization) instead of the model's invented pronoun/removal explanation; 75 unit tests pass.
 - Releases `v0.13.0` and `v0.13.1` published signed x86_64 and aarch64 tarballs; both signatures/checksums verified, `--install-update` installed `iris 0.13.1` into a test path, and Flatpak `com.bevry.iris` reports `iris 0.13.1`.
 - Linux CI for `ebcea67` passed with Xvfb UI smoke cases for main, Settings, and Setup; release CI for `28f4f66` passed.
+- `scripts/smoke-ui.sh` now also passes Check → Use (`ui interaction ok: check -> use`) with an isolated D-Bus session; live granite CLI on `help me good english --explain` now outputs `Help me improve my English.` with a diff-grounded explanation and 77 unit tests pass.
 - Flatpak 0.12.0 rebuilt and installed as `com.bevry.iris`; `flatpak run --command=iris com.bevry.iris --version` reports `iris 0.12.0`, `--check-update` succeeds, and `--install-update`/`--install-shortcuts` explain host management.
 - Release workflow and Linux CI runs for `fdf034d` passed; the local launcher, icon, desktop entry, GNOME shortcut command, and autostart naming use `iris`/`com.bevry.iris`.

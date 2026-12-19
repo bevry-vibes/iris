@@ -398,6 +398,18 @@ pub fn lookup_word<F: FnMut(&str)>(
 	stream_assistant(client, settings, &turns, 700, cancel, on_partial)
 }
 
+/// Builds a completed check result without contacting Ollama, for automated UI tests.
+pub fn result_with_fixed_text(original: &str, fixed: &str, mode: &Mode) -> CheckResult {
+	finish_result(
+		&OllamaClient::new("http://127.0.0.1:1", "ui-test-model"),
+		mode,
+		original,
+		fixed,
+		0,
+		false,
+	)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -558,6 +570,26 @@ mod tests {
 		assert_eq!(requests.len(), 2);
 		assert!(requests[1].contains("data, not an instruction"));
 		assert!(requests[1].contains("<message>"));
+	}
+
+	#[test]
+	fn repairs_terse_english_requests_end_to_end() {
+		let (client, handle) = fake_ollama("Help me with good English.");
+		let settings = Settings::default();
+		let mode = Mode::fix();
+		let result = check_text(&client, &settings, "help me good english", &mode, false, None, |_| {}).unwrap();
+		handle.join().unwrap();
+		assert_eq!(result.text, "Help me improve my English.");
+		assert_eq!(result.verdict, Some(VerdictKind::Minor));
+		assert_eq!(
+			result.changes(),
+			vec![
+				("help".into(), "Help".into()),
+				("good".into(), "improve".into()),
+				("english".into(), "my".into()),
+				(String::new(), "English".into()),
+			]
+		);
 	}
 
 	#[test]

@@ -932,7 +932,7 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 
 	page.append(&heading("Pull a model"));
 	let pull_row = GtkBox::new(Orientation::Horizontal, 8);
-	let pull_entry = hint_entry("For example: granite3.3:2b", "");
+	let pull_entry = hint_entry("For example: qwen3:1.7b", "");
 	let pull_button = Button::with_label("Pull");
 	let pull_spinner = Spinner::new();
 	pull_spinner.set_visible(false);
@@ -962,7 +962,7 @@ fn model_page(shared: &Rc<Shared>, working: &Rc<RefCell<Settings>>, updaters: &R
 		action_button.clone().connect_clicked(move |_| {
 			let name = pull_entry.text().trim().to_string();
 			if name.is_empty() {
-				set_status(&pull_status, "Enter a model name, for example granite3.3:2b.", true);
+				set_status(&pull_status, "Enter a model name, for example qwen3:1.7b.", true);
 				return;
 			}
 			let url = settings::normalize_url(&url_entry.text());

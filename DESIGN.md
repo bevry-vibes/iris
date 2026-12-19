@@ -100,7 +100,7 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
   "ollamaCaCert": "",
   "ollamaClientCert": "",
   "ollamaClientKey": "",
-  "model": "granite3.3:2b",
+  "model": "qwen3:1.7b",
   "glossary": ["Kubernetes"],
   "styleRules": ["never use exclamation marks"],
   "customTones": [{"id": "custom-1A2B3C4D", "label": "Polite", "instruction": "Be polite."}],
@@ -158,7 +158,8 @@ Path: `$IRIS_HOME/settings.json`, else `$XDG_CONFIG_HOME/bevry-iris/settings.jso
 - **Ollama instead of bundled llama.cpp.** A native Linux `iris-brain` would need Swift plus a llama.cpp build and the Iris-trained models. Ollama gives a local server and model management, and the fork keeps the upstream prompt and protection rules.
 - **Thinking models need budget.** Testing `qwen3` through Ollama showed that a small `num_predict` cap can be consumed by reasoning tokens before the answer starts. The client now adds thinking headroom when thinking is enabled.
 - **Thinking default.** `think: false` made small `qwen3` answers worse in local tests. The default is `None` so the model keeps its normal behavior; the setting remains available for speed.
-- **Small model quality.** `qwen3:0.6b` only changed one word in a local test, while `granite3.3:2b` fixed the full sentence in 3.6 s. The model picker and `--model` flag make model choice explicit.
+- **Small model quality.** `qwen3:0.6b` only changed one word in a local test, while `granite3.3:2b` fixed the full sentence in 3.6 s but produced awkward terse-imperative output (`Help me with good English.`) and invented grammar labels in explanations. The docs and setup placeholders now suggest `qwen3:1.7b` and recommend larger models for quality; `short_english_request` deterministically repairs terse English requests (`help me good english` → `Help me improve my English.`), and explanation guards prevent invented changes.
+- **UI interaction coverage.** `scripts/smoke-ui.sh` isolates D-Bus and `IRIS_HOME`, boots the main window, Settings, and Setup under Xvfb, and drives a Check → Use flow with `IRIS_UI_TEST_FIX`/`IRIS_UI_TEST_FLOW` to verify the editor receives the applied result.
 - **UI automation on Xwayland.** GTK4 window updates are visible to `import -window <id>` after focus changes, and test hooks give stable screenshots without input injection.
 - **Stock GTK menus.** Custom popover CSS caused an unreadable context menu and then a doubled border. The app now sets the GTK light color scheme, removes popover CSS, and lets GTK draw stock menus.
 - **Window geometry on Wayland.** GNOME Wayland places new windows under the pointer and gives clients no position API. The app uses XWayland (`GDK_BACKEND=x11`) and saves the X11 root rectangle with `x11rb` on close. The next launch restores the rectangle and clamps it to the current root screen. Native Wayland cannot restore position.

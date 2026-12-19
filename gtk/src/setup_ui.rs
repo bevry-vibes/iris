@@ -179,7 +179,7 @@ pub fn open_setup(
 	connection_status.add_css_class("muted");
 	connection.append(&connection_status);
 	connection.append(&hint(
-		"If the list is empty, install a model in a terminal, for example: ollama pull granite3.3:2b",
+		"If the list is empty, install a model in a terminal, for example: ollama pull qwen3:1.7b",
 	));
 	{
 		let shared = shared.clone();
@@ -221,7 +221,7 @@ pub fn open_setup(
 	}
 	let pull_row = GtkBox::new(Orientation::Horizontal, 8);
 	let pull_entry = Entry::new();
-	pull_entry.set_placeholder_text(Some("Download a model, for example: granite3.3:2b"));
+	pull_entry.set_placeholder_text(Some("Download a model, for example: qwen3:1.7b"));
 	pull_entry.set_hexpand(true);
 	let pull_button = Button::with_label("Download");
 	let pull_spinner = Spinner::new();
@@ -255,7 +255,7 @@ pub fn open_setup(
 		pull_button.clone().connect_clicked(move |_| {
 			let name = pull_entry.text().trim().to_string();
 			if name.is_empty() {
-				set_status(&pull_status, "Enter a model name, for example granite3.3:2b.", true);
+				set_status(&pull_status, "Enter a model name, for example qwen3:1.7b.", true);
 				return;
 			}
 			let url = settings::normalize_url(&url_entry.text());

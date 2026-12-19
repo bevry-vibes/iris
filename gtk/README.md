@@ -51,4 +51,5 @@ Test hooks:
 - `IRIS_NO_TRAY=1` disables the tray.
 - `IRIS_BACKEND=wayland` forces the native Wayland backend.
 - `IRIS_EXIT_AFTER_MS=<ms>` quits cleanly after the delay for `scripts/smoke-ui.sh` headless UI checks.
+- `IRIS_UI_TEST_FIX` + `IRIS_UI_TEST_FLOW=1` inject a fixed result and drive the Check → Use flow for the UI interaction test.
 - `IRIS_UPDATE_BIN` overrides the binary installed by self-update.

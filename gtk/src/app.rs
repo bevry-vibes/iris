@@ -208,6 +208,41 @@ fn start_check(
 		set_status(status_label, "Type or paste some text first.", true);
 		return;
 	}
+	if let Ok(fixed) = std::env::var("IRIS_UI_TEST_FIX") {
+		let mode = shared.state.borrow().mode.clone();
+		let generation = {
+			let mut state = shared.state.borrow_mut();
+			if let Some(cancel) = state.cancel.take() {
+				cancel.store(true, Ordering::Relaxed);
+			}
+			state.cancel = None;
+			state.generation += 1;
+			state.busy = true;
+			state.retry = retry;
+			state.result = None;
+			state.selection = selection_range;
+			state.last_activity = Instant::now();
+			state.loaded_model = Some("ui-test-model".into());
+			state.generation
+		};
+		spinner.start();
+		spinner.set_visible(true);
+		check_button.set_sensitive(false);
+		retry_button.set_sensitive(false);
+		copy_button.set_sensitive(false);
+		use_button.set_sensitive(false);
+		set_status(status_label, "Running UI test check...", false);
+		result_label.set_markup(&format!("<span foreground=\"#7a6d62\">Waiting for Ollama…</span>"));
+		let result = checker::result_with_fixed_text(&text, &fixed, &mode);
+		let tx_done = tx.clone();
+		glib::timeout_add_local_once(Duration::from_millis(60), move || {
+			let _ = tx_done.send(UiEvent::Done {
+				generation,
+				result: Ok(result),
+			});
+		});
+		return;
+	}
 	let (settings, mode, url, model) = {
 		let state = shared.state.borrow();
 		let model = state
@@ -1730,6 +1765,37 @@ pub fn build_ui(app: &Application) {
 			println!("iris: UI smoke test finished");
 			app.quit();
 		});
+	}
+	// Automated UI interaction test: click Check, wait for the result, click Use, verify editor.
+	if std::env::var_os("IRIS_UI_TEST_FLOW").is_some() {
+		let app_check = app.clone();
+		let check_button = check_button.clone();
+		glib::timeout_add_local_once(Duration::from_millis(120), move || {
+			check_button.emit_clicked();
+		});
+		let app_use = app.clone();
+		let use_button_click = use_button.clone();
+		glib::timeout_add_local_once(Duration::from_millis(500), move || {
+			if !use_button_click.is_sensitive() {
+				eprintln!("iris: UI interaction test FAILED: Use stayed disabled");
+				app_use.quit();
+				return;
+			}
+			use_button_click.emit_clicked();
+		});
+		let expected = std::env::var("IRIS_UI_TEST_FIX").unwrap_or_default();
+		let app_done = app.clone();
+		let input = input.clone();
+		glib::timeout_add_local_once(Duration::from_millis(800), move || {
+			let actual = text_of(&input);
+			if actual.trim() == expected.trim() {
+				println!("iris: UI interaction test passed: check -> use -> {actual}");
+			} else {
+				eprintln!("iris: UI interaction test FAILED: expected {expected:?}, got {actual:?}");
+			}
+			app_done.quit();
+		});
+		let _ = app_check;
 	}
 }
 

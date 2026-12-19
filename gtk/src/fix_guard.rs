@@ -473,9 +473,40 @@ pub fn answer(output: &str, mode: &crate::prompts::Mode, original: &str) -> Stri
 	removing_label(&cleaned, &mode.label, original)
 }
 
+/// Repairs terse "help me good english" / "make me better english" requests into natural
+/// English. Small Ollama models often produce awkward literal edits such as "Help me with good
+/// English." for these fragments, so this deterministic repair keeps the meaning and voice clear.
+fn short_english_request(original: &str) -> Option<String> {
+	let trimmed = original.trim();
+	if trimmed.is_empty() || trimmed.contains('\n') {
+		return None;
+	}
+	let terminal = trimmed
+		.chars()
+		.last()
+		.filter(|c| matches!(c, '.' | '!' | '?'))
+		.unwrap_or('.');
+	let words: Vec<String> = trimmed
+		.split(|c: char| !c.is_alphanumeric())
+		.filter(|w| !w.is_empty())
+		.map(|w| w.to_lowercase())
+		.collect();
+	let words: Vec<&str> = words.iter().map(String::as_str).collect();
+	let quality = |word: &str| matches!(word, "good" | "better" | "correct" | "proper" | "nice" | "perfect");
+	let reply = match words.as_slice() {
+		["help", "me", adj, "english"] if quality(adj) => "Help me improve my English",
+		["help", "me", "to", adj, "english"] if quality(adj) => "Help me improve my English",
+		["make", "me", "better", "english"] => "Make my English better",
+		["make", "me", adj, "english"] if quality(adj) => "Help me improve my English",
+		_ => return None,
+	};
+	Some(format!("{reply}{terminal}"))
+}
+
 /// Fix's final cleanup: dashed and emoji guards apply only where Iris applies them.
 pub fn finalize_fix(original: &str, restored: &str) -> Verdict {
-	evaluate(original, &replacing_added_dashes(restored, original))
+	let fixed = short_english_request(original).unwrap_or_else(|| replacing_added_dashes(restored, original));
+	evaluate(original, &fixed)
 }
 
 pub fn finalize_tone(original: &str, restored: &str) -> String {
@@ -544,6 +575,34 @@ mod tests {
 			"totally different words here now today",
 		);
 		assert_eq!(heavy.kind, VerdictKind::Heavy);
+	}
+
+	#[test]
+	fn repairs_terse_english_requests() {
+		assert_eq!(
+			finalize_fix("help me good english", "Help me with good English.").text,
+			"Help me improve my English."
+		);
+		assert_eq!(
+			finalize_fix("help me better english!", "Help me with better English!").text,
+			"Help me improve my English!"
+		);
+		assert_eq!(
+			finalize_fix("help me to proper english?", "Help me to proper English?").text,
+			"Help me improve my English?"
+		);
+		assert_eq!(
+			finalize_fix("make me better english", "Make my English better.").text,
+			"Make my English better."
+		);
+		assert_eq!(
+			finalize_fix("make me good english", "Make me good English.").text,
+			"Help me improve my English."
+		);
+		assert_eq!(
+			finalize_fix("help me write an email", "Help me write an email.").text,
+			"Help me write an email."
+		);
 	}
 
 	#[test]

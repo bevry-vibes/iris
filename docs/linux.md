@@ -28,10 +28,10 @@ Install Ollama if it is not installed, then start it and pull a model:
 
 ```bash
 ollama serve
-ollama pull granite3.3:2b
+ollama pull qwen3:1.7b
 ```
 
-`granite3.3:2b`, `qwen3:1.7b`, and other instruction models work.
+`qwen3:1.7b` is a small starting model; larger instruction-tuned models give better grammar fixes and explanations. Tiny 2B models can be fast but make weaker edits.
 The app reads the installed model list from Ollama.
 Open **Settings** to select the model, change the server URL, or refresh the list.
 
@@ -88,7 +88,7 @@ Flatpak limits:
 
 - Add or paste text in the editor. Select part of the text first to check only that part; **Use** replaces the selection.
 - Select **Fix** or a tone: **Professional**, **Friendly**, **Shorter**, **Clearer**, **Funny**, or a custom tone.
-- Press **Fix and rewrite** or `Ctrl+Enter`. Press `Ctrl+R` to try again.
+- Press **Fix and rewrite** or `Ctrl+Enter`. Press `Ctrl+R` to try again. Terse English requests such as `help me good english` are repaired to `Help me improve my English.`
 - Read the diff: removed words have a strike-through and added words are bold on pink.
 - Press **Copy** to copy the answer, or **Use** to put it in the editor.
 - Press **Explain** to see why each change was made and short word notes for the changed words. If the model claims an unlisted word was added or removed, Iris shows an exact change list from the diff instead of the hallucinated explanation.
@@ -233,7 +233,7 @@ The `gtk/` crate has these modules:
 - `tones.rs` owns tone order, hidden tones, defaults, and per-app starting tones.
 - `shortcuts.rs` parses shortcuts and the TapCtrl trigger, installs GNOME custom shortcuts, and writes the embedded GNOME Shell extension.
 - `gnome-extension/` holds the Iris Quick Fix GNOME Shell extension (`extension.js`, `metadata.json`, pure `gesture.js`, and `gesture.test.mjs`) that detects tap-twice Ctrl and writes the focused app id for Wayland. Run the gesture tests with `gjs -m gtk/gnome-extension/gesture.test.mjs`; CI runs them too.
-- `scripts/smoke-ui.sh` boots the main window, Settings, and Setup under a headless display (Xvfb in CI) with isolated config and fails on GTK warnings or panics.
+- `scripts/smoke-ui.sh` boots the main window, Settings, and Setup under a headless display (Xvfb in CI), runs a Check → Use interaction flow, isolates its D-Bus session and config, and fails on GTK warnings or panics.
 - `accessibility.rs` reads and replaces focused text through AT-SPI over D-Bus, skips password fields and excluded apps, and checks that the field is unchanged before replacing.
 - `focus.rs` chooses AT-SPI, the X11 XTest fallback, or the clipboard fallback.
 - `clipboard.rs` reads, writes, and notifies through `wl-clipboard`, `xsel`, or `xclip`.
