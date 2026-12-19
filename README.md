@@ -69,6 +69,7 @@ Allow Iris to read the text box you're typing in, download the model once, and t
 - **8 GB of memory** runs the Lighter model; with **16 GB or more**, Best quality. Iris recommends the one that suits your Mac, and you can switch in Settings › Model & memory.
 - About **4 to 5 GB of disk space** for the model, downloaded once from Hugging Face.
 - **Windows** is coming, as a beta.
+- **Fedora Linux** is supported by the GTK4 app in `gtk/` with Ollama as the local model backend. See [Linux (Fedora, GTK, Ollama)](#linux-fedora-gtk-ollama).
 
 ## Install
 
@@ -120,6 +121,38 @@ The signing step gives your builds a stable identity, so the Accessibility permi
 
 </details>
 
+## Linux (Fedora, GTK, Ollama)
+
+This fork adds a native GTK4 app for Fedora Linux in `gtk/` (`iris-gtk`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris.
+
+<img src="docs/images/linux-gtk.png" width="700" alt="Iris GTK window on Fedora: a draft with grammar errors, the fixed result with removed words struck through and added words in pink, and the status 'Fixed 7 words - 3.6s - granite3.3:2b'.">
+
+Requirements: Fedora Linux with `gtk4-devel`, Rust 1.100 (from `rust-toolchain.toml`), and a running Ollama server with an installed model.
+
+```bash
+sudo dnf install gtk4-devel pkgconf-pkg-config gcc
+ollama serve          # in another terminal, if Ollama is not running as a service
+ollama pull granite3.3:2b
+(cd gtk && cargo test)
+scripts/build-linux-gtk.sh
+scripts/install-linux-gtk.sh
+iris-gtk
+```
+
+Use the window to paste text, pick **Fix** or a tone, and press **Fix and rewrite** (`Ctrl+Enter`). Open **Settings** to choose the Ollama model, server URL, protected words, style rules, and custom tones. Settings live in `~/.config/bevry-iris-gtk/settings.json`.
+
+The binary also runs without a display:
+
+```bash
+iris-gtk --smoke-test
+iris-gtk --list-models
+iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
+iris-gtk --check "hey, can u look at the deploy" --mode professional --json
+```
+
+Read [docs/linux-gtk.md](docs/linux-gtk.md) for Fedora packages, Ollama setup, CLI options, settings, and limits.
+The GTK app talks to Ollama at `http://127.0.0.1:11434` by default and sends text only to that server.
+
 ## Privacy
 
 - **Your text stays on your Mac.** Iris reads the text box you're typing in only when you press its keys, and the model runs locally.
@@ -137,11 +170,14 @@ The signing step gives your builds a stable identity, so the Accessibility permi
 
 ## For developers
 
+Read [DESIGN.md](DESIGN.md) for architecture decisions and open items.
+
 Iris is two programs in one app. Its interface is written in Rust with [GPUI](https://www.gpui.rs) (`gpui/`): the panel, the menu bar slip, setup, Settings and every message, the shortcuts, reading and pasting text. The model runs in a small Swift helper beside it (`gpui/brain`), which wraps the Swift engine and rewriter below; the two talk in lines of JSON.
 
 | Part | What it does |
 |---|---|
 | `gpui/src/` | The cross-platform GPUI app: panel, menu bar slip, setup, Settings (`store.rs`, `tones.rs`, `keys.rs`, `settings.rs`, `pages/`), `textbridge*.rs` (reads the focused box through Accessibility / UIA with a 250 ms timeout and pastes via a temporary clipboard lease), and signed update verification (`update_*.rs`). |
+| `gtk/` | The Fedora Linux GTK4 app (`iris-gtk`). It calls the Ollama HTTP API and ports the Iris prompts, `Protector` rules, `FixGuard`, and `WordDiff` to Rust. |
 | `Protector` | Swaps @mentions, links, code and your words for placeholders before the model sees the text, and refuses an answer that dropped one (`Sources/IrisCore`). |
 | `Rewriter` | Protect, generate, restore, guard: one pipeline for Fix and every tone, each attempt under a time limit (`Sources/IrisCore`). |
 | `Engine` | Iris's models (Gemma 4 & Qwen 3.5, trained for Iris's jobs) on MLX (`Sources/IrisEngine`, run by `gpui/brain`): one shared load, a prefilled prompt cache per tone, unloading when idle or under memory pressure, and a drafter model for fast replies. |
@@ -153,6 +189,8 @@ swift test                                                # Swift engine/rewrite
 scripts/build-app.sh                                      # build build/Iris.app without installing it
 gpui/scripts/build-app.sh                                 # a development copy (Iris GPUI, on ⌃⌥I) beside the installed Iris
 (cd gpui && cargo run -- --snap <dir>)                    # render all 32 panel states headlessly
+(cd gtk && cargo test)                                    # Linux GTK app, Ollama client, masker, prompts, diff
+scripts/build-linux-gtk.sh                                # Fedora release binary and tarball under dist/
 ```
 
 Build through the scripts rather than `swift build` or `cargo build` alone: only Xcode's build system compiles MLX's Metal shaders, and the app needs its helper beside it. The look follows a risograph zine: printed paper, pen lines, a pink plate printed off register, brush lettering. The README's pictures come from the interface's headless scenes (`--scene readme-words`, `--scene settings-tones`, etc.).
@@ -166,4 +204,5 @@ Build through the scripts rather than `swift build` or `cargo build` alone: only
 
 ## License
 
-[MIT](LICENSE).
+The upstream Iris code is licensed under [MIT](LICENSE).
+New work in this fork, including the GTK4 app in `gtk/` and the Fedora and Ollama integration, is licensed under the [Reciprocal Public License 1.5](LICENSE.md).

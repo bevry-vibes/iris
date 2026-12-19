@@ -1,0 +1,119 @@
+# Iris GTK on Fedora with Ollama
+
+`gtk/` contains `iris-gtk`, a native GTK4 front end for Iris on Fedora Linux.
+It uses Ollama as the local model backend and keeps the upstream macOS and Windows applications unchanged.
+
+![Iris GTK window after a Fix check with Ollama](images/linux-gtk.png)
+
+![Iris Settings with the Ollama server URL and model list](images/linux-gtk-settings.png)
+
+## Requirements
+
+- Fedora Linux with GTK 4 development packages.
+- Rust from [rustup.rs](https://rustup.rs). The repository `rust-toolchain.toml` pins Rust 1.100.0.
+- A running Ollama server and at least one installed model.
+
+## Install dependencies on Fedora
+
+```bash
+sudo dnf install gtk4-devel pkgconf-pkg-config gcc
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+```
+
+Install Ollama if it is not installed, then start it and pull a model:
+
+```bash
+ollama serve
+ollama pull granite3.3:2b
+```
+
+`granite3.3:2b`, `qwen3:1.7b`, and other instruction models work.
+The app reads the installed model list from Ollama.
+Open **Settings** to select the model, change the server URL, or refresh the list.
+
+## Build and run
+
+```bash
+(cd gtk && cargo test)
+scripts/build-linux-gtk.sh
+scripts/install-linux-gtk.sh
+iris-gtk
+```
+
+`scripts/build-linux-gtk.sh` builds the release binary, stages it in `dist/iris-gtk-linux-<arch>/`, and writes `dist/iris-gtk-linux-<arch>.tar.gz` with a `.sha256` file.
+`scripts/install-linux-gtk.sh` installs the binary to `~/.local/bin/iris-gtk`, the desktop entry to `~/.local/share/applications/com.bevry.iris-gtk.desktop`, and the icon to the hicolor icon theme.
+Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
+
+## Use the window
+
+- Add or paste text in the editor.
+- Select **Fix** or a tone: **Professional**, **Friendly**, **Shorter**, **Clearer**, **Funny**, or a custom tone.
+- Press **Fix and rewrite** or `Ctrl+Enter`.
+- Read the diff: removed words have a strike-through and added words are bold on pink.
+- Press **Copy result** to copy the answer, or **Use result** to put it in the editor.
+- Press **Paste** to read text from the clipboard.
+
+Open **Settings** to change:
+
+- the Ollama server URL (default: `http://127.0.0.1:11434`, or `OLLAMA_HOST` when the setting is empty);
+- the Ollama model;
+- the **Disable model thinking** option for faster replies from thinking models;
+- **Words to never change**, one word or phrase per line;
+- **Your style**, one rule per line;
+- custom tones and their instructions.
+
+Settings are stored in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`).
+
+## Command line
+
+The binary also runs without a display:
+
+```bash
+iris-gtk --smoke-test
+iris-gtk --list-models
+iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
+iris-gtk --check "hey, can u look at the deploy" --mode professional --model qwen3:1.7b --json
+printf 'hey team, i has a error' | iris-gtk --check - --mode fix
+```
+
+Options:
+
+- `--mode <id>`: `fix`, `professional`, `friendly`, `concise`, `clearer`, `funny`, or a custom tone ID.
+- `--model <name>`: overrides the model in `settings.json`.
+- `--ollama-url <url>`: overrides the Ollama URL.
+- `--json`: prints JSON for `--check`, `--list-models`, and `--smoke-test`.
+
+Environment variables:
+
+- `OLLAMA_HOST`: default Ollama server when the settings file has no URL.
+- `IRIS_OLLAMA_MODEL`: default model when the settings file has no model.
+- `IRIS_GTK_HOME`: directory that holds `settings.json`, for tests.
+- `IRIS_GTK_PREFILL`: initial editor text, for tests.
+- `IRIS_GTK_AUTOCHECK`: start a check at launch when set, for tests and screenshots.
+
+## How it works
+
+The `gtk/` crate has these modules:
+
+- `app.rs` builds the GTK4 window, settings dialog, mode buttons, and diff view.
+- `checker.rs` runs one check: protect, prompt, stream, restore, guard, and diff.
+- `protector.rs` masks mentions, links, code, emails, emoji shortcodes, and glossary terms with `{{n}}` placeholders.
+- `prompts.rs` holds the Iris Fix and tone instructions and the custom tones.
+- `fix_guard.rs` cleans model wrappers, strips thinking blocks, rejects off-task answers, and judges Fix edits.
+- `diff.rs` computes the word diff and changed-word count.
+- `ollama.rs` calls `/api/tags`, `/api/version`, and streaming `/api/chat`.
+- `settings.rs` reads and writes `settings.json`.
+
+The rules follow the upstream Iris Swift and GPUI implementations.
+The crate keeps the upstream MIT notice in the source comments.
+
+The app sends text only to the Ollama server URL in the settings.
+Protected spans are replaced with placeholders before the model sees the text.
+If the model drops or duplicates a placeholder, Iris rejects the answer and keeps the draft.
+
+## Limits
+
+- Wayland global hotkeys and active-application text capture are not implemented. Use **Paste** and **Copy result** to move text between Iris and other apps.
+- The GTK app talks to an HTTP Ollama URL. Use the local default URL or a plain HTTP URL on your network.
+- Input is limited to 6000 characters per check, matching upstream Iris.
+- The selected Ollama model controls the quality of the fix or rewrite. Small models can make small or incorrect edits.
