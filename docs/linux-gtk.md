@@ -97,7 +97,7 @@ Safety rules match upstream Iris:
 - Unchanged text is left alone and says **No changes needed.**
 - A translation or a large rewrite is not pasted in place. The result goes to the clipboard with a **Review before replacing** notice.
 - Replacement happens only if the same field is still focused and its text has not changed; otherwise the result goes to the clipboard.
-- Password fields are never read. Apps in **Settings › Apps** (password managers by default) are skipped before any text is read.
+- Password fields are never read through accessibility. Apps in **Settings › Apps** (password managers by default) are skipped before any text is read on every path.
 
 The default Quick Fix trigger is **TapCtrl**: tap the left or right Ctrl key twice (each tap under 300 ms, the second within 400 ms of the first release).
 **Settings › Shortcuts › Install GNOME shortcuts** installs the embedded `iris-quickfix@bevry.org` GNOME Shell extension that watches for this gesture and writes the focused window's app id so per-app tones and excluded apps work on native Wayland too.
@@ -209,7 +209,7 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 ## Limits
 
 - AT-SPI direct Quick Fix needs accessibility enabled and an app that exposes an editable text interface. Some native Wayland apps and games expose no accessible text box; those fall back to the clipboard.
-- XTest synthetic keys do not work for XWayland apps under GNOME Wayland; XTest is only used on X11 sessions.
+- XTest synthetic keys do not work for XWayland apps under GNOME Wayland; XTest is only used on X11 sessions. X11 XTest cannot tell a password field from a normal field, so keep password managers in **Settings › Apps** on X11 sessions without accessibility.
 - Tap-twice Ctrl and native Wayland focused-app detection need the Iris Quick Fix GNOME Shell extension (GNOME Shell 45–51). Without it, per-app tones and excluded apps match X11/XWayland window classes and AT-SPI application names.
 - Per-app tones and excluded apps match app ids, window classes, or AT-SPI application names.
 - GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris-gtk --install-shortcuts`. Log out and back in if GNOME Shell does not pick up a newly installed extension yet.

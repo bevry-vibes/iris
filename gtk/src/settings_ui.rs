@@ -1149,7 +1149,7 @@ fn privacy_page() -> GtkBox {
 		"Runs on this computer: text goes only to the Ollama server URL in settings. Nothing is sent to a cloud service.",
 	));
 	page.append(&hint(
-		"Reads only what you paste, type, or copy: Iris never scans other apps or password fields.",
+		"Reads only the focused text box when you use Quick Fix, or what you paste, type, or copy. It never scans other apps, and accessibility refuses password fields.",
 	));
 	page.append(&hint(
 		"Keeps no history: results are not saved to disk. Settings stay in ~/.config/bevry-iris-gtk/settings.json.",

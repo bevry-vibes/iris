@@ -55,4 +55,4 @@ jobs:
             dist/iris-gtk-linux-x86_64.tar.gz \
             dist/iris-gtk-linux-x86_64.tar.gz.sha256 \
             --title "$GITHUB_REF_NAME" \
-            --generate-notes
+            --notes-from-tag
