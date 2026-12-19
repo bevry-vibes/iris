@@ -334,3 +334,61 @@ Implemented the remaining Fedora GTK gaps and pushed to `bevry-vibes/iris` (`mai
 - Latest CI passed: https://github.com/bevry-vibes/iris/actions/runs/50463921578
 
 I did not enable the extension or install shortcuts in your live GNOME session. To activate tap-twice Ctrl, open **Settings › Shortcuts → Install GNOME shortcuts**, or run `iris-gtk --install-shortcuts`. Self-update requires a GitHub release with the published Linux assets; no `v*` tag was pushed yet.
+
+---
+
+# response: Iris Quick Fix GNOME extension updates
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28ddc520c0011rcXLzJ9Gn4xZE", "time": "2026-12-19T10:32:36.118Z" }
+```
+
+Implemented the next documented gaps and released them as **v0.11.0**.
+
+### Completed
+- **HTTPS for remote Ollama URLs** using `ureq`’s rustls-backed `tls` feature. No OpenSSL build dependency.
+- **Signed release workflow**:
+  - Added Ed25519 release signing using the `IRIS_RELEASE_SIGNING_KEY` repository secret.
+  - Committed public key at `gtk/assets/iris-release-public.pem`; embedded `RELEASE_PUBLIC_KEY` in `updates.rs`.
+  - Release workflow now publishes the tarball, `.sha256`, and `.tar.gz.sig`, verifying the signature before publishing.
+- **Self-update verification** requires both the Ed25519 signature and SHA-256 checksum.
+- **New CLI commands**:
+  - `iris-gtk --check-update`
+  - `iris-gtk --install-update` (also reinstalls the current release)
+- **GNOME extension hardening**:
+  - Extracted the tap-twice Ctrl state machine into pure `gesture.js`.
+  - Added `gesture.test.mjs`; CI now installs `gjs` and runs the tests.
+  - When GNOME Shell cannot hot-load a newly copied extension, its UUID is queued in `org.gnome.shell enabled-extensions` and the user is told to log out and back in.
+- **Release `v0.11.0`** cut with annotated tag and release notes, version bumped in `gtk/Cargo.toml` and lockfile.
+
+### Verification evidence
+- `cargo test --locked`: **70 passed, 0 failed**
+- `gjs -m gtk/gnome-extension/gesture.test.mjs`: **gesture tests passed**
+- CI:
+  - `linux-gtk` success: https://github.com/bevry-vibes/iris/actions/runs/50476163408
+  - `release` success: https://github.com/bevry-vibes/iris/actions/runs/50476163334
+- HTTPS probe:
+  - `--ollama-url https://example.com` reached HTTP and returned the site’s 404 HTML response, showing TLS worked.
+- Signed release verified from real GitHub assets:
+  - `openssl pkeyutl -verify ... -sigfile iris-gtk-linux-x86_64.tar.gz.sig` → `Signature Verified Successfully`
+  - `sha256sum -c iris-gtk-linux-x86_64.tar.gz.sha256` → `OK`
+- End-to-end self-update from the real GitHub release:
+  - `--check-update`: `Iris 0.11.0 is up to date (you have 0.11.0).`
+  - `IRIS_UPDATE_BIN=/tmp/opencode/update-e2e/iris-gtk iris-gtk --install-update --json` downloaded the release, verified its signature and checksum, and installed it.
+  - `/tmp/opencode/update-e2e/iris-gtk --version` → `iris-gtk 0.11.0` (valid x86-64 ELF).
+- Release URL: https://github.com/bevry-vibes/iris/releases/tag/v0.11.0
+
+### Blocked on a manual step
+The Iris Quick Fix GNOME extension is installed and queued in `org.gnome.shell enabled-extensions`, but **live activation needs one logout/login on GNOME 51 Wayland**. The running Shell cannot load a freshly installed user extension, and its D-Bus `ReloadExtension` method has no handler. After logging back in, the tap-twice Ctrl trigger and focused-app bridge will activate; I could not live-test them until that re-login happens.
+
+Remaining documented gaps are now: native Wayland apps with no AT-SPI text interface, Flatpak packaging, private/self-signed CAs or client certificates for HTTPS Ollama, aarch64 release assets, and broader automated UI tests.
+
+---
+
+# prompt: Naming convention for Iris
+
+``` json
+{ "harness": "opencode", "session": "ses_d7334a5e6ffeZm3oc4ogwCE22p", "message": "msg_28def31dc001OPHIhipvSRTvhL", "time": "2026-12-19T10:53:15.100Z" }
+```
+
+stop calling it `iris-gtk` everywhere, just call it `iris` - I already toled you earlier it shouldn't be Iris (GTK) just Iris !!!

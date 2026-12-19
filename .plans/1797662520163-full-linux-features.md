@@ -32,4 +32,6 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 - Release workflow `v0.11.0` published signed assets; OpenSSL verified the signature and `--install-update` downloaded, verified, and installed the release into a test path.
 - The GNOME extension install queued `iris-quickfix@bevry.org` in `org.gnome.shell enabled-extensions` on GNOME 51 Wayland; activation awaits logout/login.
 - Flatpak manifest builds and bundles `com.bevry.iris`; installed Flatpak reports `iris 0.11.0`, reaches `--check-update`, rejects in-sandbox update/shortcut writes with clear host messages, and passes direct AT-SPI and clipboard Quick Fix tests.
-- The x86_64/aarch64 release matrix publishes `iris-linux-<arch>.tar.gz` with signatures and checksums on `v0.12.0`.
+- The x86_64/aarch64 release matrix published `iris-linux-x86_64.tar.gz` and `iris-linux-aarch64.tar.gz` with `.sha256` and `.sig` assets on `v0.12.0`; both signatures and checksums verified, and `file` confirmed aarch64 ELF for the ARM asset.
+- Flatpak 0.12.0 rebuilt and installed as `com.bevry.iris`; `flatpak run --command=iris com.bevry.iris --version` reports `iris 0.12.0`, `--check-update` succeeds, and `--install-update`/`--install-shortcuts` explain host management.
+- Release workflow and Linux CI runs for `fdf034d` passed; the local launcher, icon, desktop entry, GNOME shortcut command, and autostart naming use `iris`/`com.bevry.iris`.
