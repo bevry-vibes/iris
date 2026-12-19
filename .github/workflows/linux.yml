@@ -1,20 +1,20 @@
-name: linux-gtk
+name: linux
 
 on:
   push:
     paths:
       - "gtk/**"
-      - "scripts/build-linux-gtk.sh"
-      - "scripts/install-linux-gtk.sh"
-      - "docs/linux-gtk.md"
-      - ".github/workflows/linux-gtk.yml"
+      - "scripts/build-linux.sh"
+      - "scripts/install-linux.sh"
+      - "docs/linux.md"
+      - ".github/workflows/linux.yml"
   pull_request:
     paths:
       - "gtk/**"
-      - "scripts/build-linux-gtk.sh"
-      - "scripts/install-linux-gtk.sh"
-      - "docs/linux-gtk.md"
-      - ".github/workflows/linux-gtk.yml"
+      - "scripts/build-linux.sh"
+      - "scripts/install-linux.sh"
+      - "docs/linux.md"
+      - ".github/workflows/linux.yml"
   workflow_dispatch:
 
 permissions:
@@ -39,8 +39,8 @@ jobs:
       - name: Run GNOME extension gesture tests
         run: gjs -m gtk/gnome-extension/gesture.test.mjs
       - name: Build release binary and package
-        run: scripts/build-linux-gtk.sh
+        run: scripts/build-linux.sh
       - name: Smoke test the binary without Ollama
         run: |
-          ./dist/iris-gtk-linux-x86_64/iris-gtk --version
-          ./dist/iris-gtk-linux-x86_64/iris-gtk --help | head -5
+          ./dist/iris-linux-x86_64/iris --version
+          ./dist/iris-linux-x86_64/iris --help | head -5

@@ -28,7 +28,7 @@ use crate::updates::{self, UpdateStatus};
 const CSS: &str = include_str!("style.css");
 
 thread_local! {
-	/// The main application window. A second activation (for example `iris-gtk --open`) presents it.
+	/// The main application window. A second activation (for example `iris --open`) presents it.
 	static MAIN_WINDOW: RefCell<Option<ApplicationWindow>> = const { RefCell::new(None) };
 	static MAIN_REFS: RefCell<Option<MainRefs>> = const { RefCell::new(None) };
 	static TRAY: RefCell<Option<tray::Tray>> = const { RefCell::new(None) };
@@ -795,7 +795,7 @@ fn open_about_dialog(parent: &ApplicationWindow) {
 	root.set_margin_end(20);
 	let body = dialog_label();
 	body.set_text(&format!(
-		"Iris GTK {}\n\nA Fedora Linux front end for Iris by Abhishek (imaxisXD/iris), using GTK4 and a local Ollama model.\n\nFix your grammar, keep your voice, and change tone without sending text to a cloud service.\n\nUpstream Iris is MIT licensed. New work in this fork is licensed under the Reciprocal Public License 1.5.\n\nCode: https://github.com/imaxisXD/iris\nFork: https://github.com/bevry-vibes/iris",
+		"Iris {}\n\nA Fedora Linux front end for Iris by Abhishek (imaxisXD/iris), using GTK4 and a local Ollama model.\n\nFix your grammar, keep your voice, and change tone without sending text to a cloud service.\n\nUpstream Iris is MIT licensed. New work in this fork is licensed under the Reciprocal Public License 1.5.\n\nCode: https://github.com/imaxisXD/iris\nFork: https://github.com/bevry-vibes/iris",
 		env!("CARGO_PKG_VERSION")
 	));
 	let scroll = ScrolledWindow::builder()
@@ -1225,11 +1225,11 @@ pub fn build_ui(app: &Application) {
 	}
 
 	// StatusNotifierItem tray menu when a tray host is available.
-	if std::env::var("IRIS_GTK_NO_TRAY").is_err() {
+	if std::env::var("IRIS_NO_TRAY").is_err() {
 		let (tray_tx, tray_rx) = mpsc::channel::<TrayAction>();
 		match tray::Tray::start(tray_tx) {
 			Ok(tray) => TRAY.with(|slot| *slot.borrow_mut() = Some(tray)),
-			Err(error) => eprintln!("iris-gtk: tray unavailable: {error}"),
+			Err(error) => eprintln!("iris: tray unavailable: {error}"),
 		}
 		let tray_rx = Rc::new(RefCell::new(tray_rx));
 		let window = window.clone();
@@ -1507,7 +1507,7 @@ pub fn build_ui(app: &Application) {
 				if !state.settings.glossary.contains(&word) {
 					state.settings.glossary.push(word.clone());
 					if let Err(error) = state.settings.save() {
-						eprintln!("iris-gtk: cannot save glossary: {error}");
+						eprintln!("iris: cannot save glossary: {error}");
 					}
 				}
 				drop(state);
@@ -1617,7 +1617,7 @@ pub fn build_ui(app: &Application) {
 			crate::settings_ui::open_settings(&parent, &shared, &modes_box, &model_label, &status_label);
 		});
 	}
-	if std::env::var("IRIS_GTK_OPEN_SETTINGS").is_ok() {
+	if std::env::var("IRIS_OPEN_SETTINGS").is_ok() {
 		let settings_button = settings_button.clone();
 		glib::timeout_add_local_once(Duration::from_millis(200), move || {
 			settings_button.emit_clicked();
@@ -1659,7 +1659,7 @@ pub fn build_ui(app: &Application) {
 				let mut state = shared.state.borrow_mut();
 				state.settings.window_geometry = Some(geometry);
 				if let Err(error) = state.settings.save() {
-					eprintln!("iris-gtk: cannot save window geometry: {error}");
+					eprintln!("iris: cannot save window geometry: {error}");
 				}
 			}
 			glib::Propagation::Proceed
@@ -1668,10 +1668,10 @@ pub fn build_ui(app: &Application) {
 
 	// Test hooks, matching the upstream IRIS_* test seams: prefill the editor and optionally
 	// start a check at launch.
-	if let Ok(prefill) = std::env::var("IRIS_GTK_PREFILL") {
+	if let Ok(prefill) = std::env::var("IRIS_PREFILL") {
 		input.buffer().set_text(&prefill);
 	}
-	if std::env::var("IRIS_GTK_AUTOCHECK").is_ok() {
+	if std::env::var("IRIS_AUTOCHECK").is_ok() {
 		let shared = shared.clone();
 		let input = input.clone();
 		let result_label = result_label.clone();
@@ -1704,8 +1704,8 @@ pub fn build_ui(app: &Application) {
 		crate::window_state::schedule_restore(saved);
 	}
 	let needs_setup = !shared.state.borrow().settings.onboarded;
-	let force_setup = std::env::var("IRIS_GTK_OPEN_SETUP").is_ok();
-	if force_setup || (needs_setup && std::env::var("IRIS_GTK_SKIP_SETUP").is_err()) {
+	let force_setup = std::env::var("IRIS_OPEN_SETUP").is_ok();
+	if force_setup || (needs_setup && std::env::var("IRIS_SKIP_SETUP").is_err()) {
 		let window = window.clone();
 		let shared = shared.clone();
 		let modes_box = modes_box.clone();

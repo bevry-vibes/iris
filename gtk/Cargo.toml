@@ -1,5 +1,5 @@
 [package]
-name = "iris-gtk"
+name = "iris"
 version = "0.11.0"
 edition = "2024"
 license = "MIT"
@@ -7,7 +7,7 @@ publish = false
 description = "Iris grammar and tone checker for Fedora Linux with GTK4 and Ollama"
 
 [[bin]]
-name = "iris-gtk"
+name = "iris"
 path = "src/main.rs"
 
 [dependencies]

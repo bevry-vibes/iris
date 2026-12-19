@@ -28,20 +28,21 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 - Read [DESIGN.md](DESIGN.md) before changing architecture, the Ollama protocol, or the check pipeline.
 - The Linux app lives in `gtk/` and uses Rust with `gtk4-rs`. Do not add a Python, Node, or web runtime for the GTK app.
 - Keep the upstream macOS, Windows, Swift, and GPUI code unchanged unless the Linux work requires a change.
-- Build the Fedora app with `scripts/build-linux-gtk.sh`. Run tests with `(cd gtk && cargo test --locked)`.
+- Build the Fedora app with `scripts/build-linux.sh`. Run tests with `(cd gtk && cargo test --locked)`.
 - Send model requests only to the Ollama URL in the user's settings. Do not add cloud APIs, accounts, analytics, or telemetry.
 - Keep the prompts, protected-text rules, Fix guard, and word diff aligned with upstream `Sources/IrisCore`. Update tests with each rule change.
-- Store user settings in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`). Do not commit local settings files.
-- Fedora build dependencies are `gtk4-devel`, `pkgconf-pkg-config`, and `gcc`. Document any new system package in `docs/linux-gtk.md`.
-- Keep the test hooks `IRIS_GTK_PREFILL`, `IRIS_GTK_AUTOCHECK`, `IRIS_GTK_HOME`, `IRIS_GTK_SKIP_SETUP`, `IRIS_GTK_OPEN_SETTINGS`, `IRIS_GTK_OPEN_SETUP`, `IRIS_GTK_NO_TRAY`, and `IRIS_GTK_BACKEND` stable for tests and screenshots.
+- Store user settings in `~/.config/bevry-iris/settings.json` (or under `$XDG_CONFIG_HOME`). Do not commit local settings files.
+- Fedora build dependencies are `gtk4-devel`, `pkgconf-pkg-config`, and `gcc`. Document any new system package in `docs/linux.md`.
+- Keep the test hooks `IRIS_PREFILL`, `IRIS_AUTOCHECK`, `IRIS_HOME`, `IRIS_SKIP_SETUP`, `IRIS_OPEN_SETTINGS`, `IRIS_OPEN_SETUP`, `IRIS_NO_TRAY`, and `IRIS_BACKEND` stable for tests and screenshots.
 - Do not add custom CSS for GTK popovers or menus. Keep stock GTK menus and the light color scheme.
 - Keep the header Menu, tray menu, and GNOME shortcut commands in sync (`--open` and `--quick-fix`).
 - Keep tone order, hidden tones, defaults, and per-app tones covered by the `tones` tests.
 - Keep direct focused-app Quick Fix on AT-SPI (`accessibility.rs`) with XTest only on X11 sessions and the clipboard fallback intact. Never read password fields or excluded apps.
 - Keep the GNOME Shell extension (`gtk/gnome-extension/`) embedded in `shortcuts.rs`, include GNOME 45 through 51 in `metadata.json`, and keep `TapCtrl` as the default Quick Fix shortcut with the one-time `shortcutVersion` migration.
-- Keep self-update downloads verified against both the release `.sig` (Ed25519) and `.sha256` assets before replacing `~/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`).
+- Keep self-update downloads verified against both the release `.sig` (Ed25519) and `.sha256` assets before replacing `~/.local/bin/iris` (or `IRIS_UPDATE_BIN`).
 - `RELEASE_PUBLIC_KEY` in `gtk/src/updates.rs` must match `gtk/assets/iris-release-public.pem`. The private signing key lives only in the repository secret `IRIS_RELEASE_SIGNING_KEY`; never commit or print it.
-- Keep release assets named `iris-gtk-linux-<arch>.tar.gz` with matching `.tar.gz.sha256` and `.tar.gz.sig` files; `.github/workflows/release.yml` signs and publishes them on `v*` tags.
+- Keep release assets named `iris-linux-<arch>.tar.gz` with matching `.tar.gz.sha256` and `.tar.gz.sig` files; `.github/workflows/release.yml` signs and publishes them on `v*` tags.
 - Keep Ollama TLS support through `ureq`'s rustls-backed `tls` feature; do not drop HTTPS or add a system OpenSSL build dependency.
 - Run `gjs -m gtk/gnome-extension/gesture.test.mjs` when changing `gtk/gnome-extension/`; CI installs `gjs` for it.
 - On GNOME Shell, when `gnome-extensions enable` fails for a freshly copied extension, queue its UUID in `org.gnome.shell enabled-extensions` and tell the user to log out and back in.
+- Keep the Flatpak manifest `com.bevry.iris.yml`, `com.bevry.iris.metainfo.xml`, and `flatpak/cargo-sources.json` in sync with `gtk/Cargo.lock` and binary/desktop/icon names. Inside Flatpak, keep update, shortcut-install, and autostart limits documented instead of writing host files.

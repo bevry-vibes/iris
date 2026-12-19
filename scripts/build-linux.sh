@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Fedora GTK app (`iris-gtk`) and stages a portable tarball under dist/.
+# Builds the Fedora GTK app (`iris`) and stages a portable tarball under dist/.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -23,27 +23,27 @@ case "$arch" in
 		;;
 esac
 
-target_dir="${IRIS_GTK_TARGET_DIR:-$root/gtk/target}"
+target_dir="${IRIS_TARGET_DIR:-$root/gtk/target}"
 (cd "$root/gtk" && cargo build --release --locked --target-dir "$target_dir")
-binary="$target_dir/release/iris-gtk"
+binary="$target_dir/release/iris"
 if [ ! -x "$binary" ]; then
 	echo "error: build did not produce $binary" >&2
 	exit 1
 fi
 
-stage="$root/dist/iris-gtk-linux-$arch"
-rm -rf "$stage" "$root/dist/iris-gtk-linux-$arch.tar.gz" "$root/dist/iris-gtk-linux-$arch.tar.gz.sha256"
+stage="$root/dist/iris-linux-$arch"
+rm -rf "$stage" "$root/dist/iris-linux-$arch.tar.gz" "$root/dist/iris-linux-$arch.tar.gz.sha256"
 mkdir -p "$stage"
-install -m 755 "$binary" "$stage/iris-gtk"
-install -m 644 "$root/gtk/assets/com.bevry.iris-gtk.desktop" "$stage/com.bevry.iris-gtk.desktop"
-install -m 644 "$root/assets/icon.png" "$stage/com.bevry.iris-gtk.png"
-install -m 644 "$root/docs/linux-gtk.md" "$stage/LINUX.md"
+install -m 755 "$binary" "$stage/iris"
+install -m 644 "$root/gtk/assets/com.bevry.iris.desktop" "$stage/com.bevry.iris.desktop"
+install -m 644 "$root/assets/icon.png" "$stage/com.bevry.iris.png"
+install -m 644 "$root/docs/linux.md" "$stage/LINUX.md"
 install -m 644 "$root/LICENSE" "$stage/LICENSE"
 install -m 644 "$root/LICENSE.md" "$stage/LICENSE.md"
 install -m 644 "$root/gtk/assets/iris-release-public.pem" "$stage/iris-release-public.pem"
 
-tar -C "$root/dist" -czf "$root/dist/iris-gtk-linux-$arch.tar.gz" "iris-gtk-linux-$arch"
-(cd "$root/dist" && sha256sum "iris-gtk-linux-$arch.tar.gz" >"iris-gtk-linux-$arch.tar.gz.sha256")
+tar -C "$root/dist" -czf "$root/dist/iris-linux-$arch.tar.gz" "iris-linux-$arch"
+(cd "$root/dist" && sha256sum "iris-linux-$arch.tar.gz" >"iris-linux-$arch.tar.gz.sha256")
 
-echo "built $stage/iris-gtk"
-echo "wrote $root/dist/iris-gtk-linux-$arch.tar.gz"
+echo "built $stage/iris"
+echo "wrote $root/dist/iris-linux-$arch.tar.gz"

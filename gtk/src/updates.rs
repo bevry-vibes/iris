@@ -63,7 +63,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 fn target_asset_name(arch: &str) -> Option<String> {
 	match arch {
-		"x86_64" | "aarch64" => Some(format!("iris-gtk-linux-{arch}.tar.gz")),
+		"x86_64" | "aarch64" => Some(format!("iris-linux-{arch}.tar.gz")),
 		_ => None,
 	}
 }
@@ -139,7 +139,7 @@ pub fn check_for_update(current: &str) -> Result<UpdateStatus, String> {
 			"--max-time",
 			"10",
 			"-H",
-			"User-Agent: iris-gtk",
+			"User-Agent: iris",
 			"https://api.github.com/repos/bevry-vibes/iris/releases/latest",
 		])
 		.output()
@@ -234,7 +234,7 @@ fn find_file(root: &Path, file_name: &str) -> Option<PathBuf> {
 }
 
 /// Verifies the archive checksum, unpacks it, and atomically replaces `target_binary` with the
-/// packaged `iris-gtk` binary.
+/// packaged `iris` binary.
 pub fn install_archive(archive: &Path, checksum_file: Option<&Path>, target_binary: &Path) -> Result<(), String> {
 	let Some(checksum_file) = checksum_file else {
 		return Err("The release has no checksum file for this download.".into());
@@ -262,8 +262,8 @@ pub fn install_archive(archive: &Path, checksum_file: Option<&Path>, target_bina
 			let error = String::from_utf8_lossy(&output.stderr);
 			return Err(format!("Update archive could not be unpacked: {}", error.trim()));
 		}
-		let binary = find_file(&staging, "iris-gtk")
-			.ok_or_else(|| "The update archive does not contain an iris-gtk binary.".to_string())?;
+		let binary = find_file(&staging, "iris")
+			.ok_or_else(|| "The update archive does not contain an iris binary.".to_string())?;
 		let bytes = std::fs::read(&binary).map_err(|error| format!("Cannot read unpacked binary: {error}"))?;
 		if !bytes.starts_with(b"\x7fELF") {
 			return Err("The update archive does not contain a Linux binary.".into());
@@ -272,7 +272,7 @@ pub fn install_archive(archive: &Path, checksum_file: Option<&Path>, target_bina
 			std::fs::create_dir_all(parent).map_err(|error| format!("Cannot create {}: {error}", parent.display()))?;
 		}
 		let temp = target_binary.with_file_name(format!(
-			".iris-gtk.new-{}-{}",
+			".iris.new-{}-{}",
 			std::process::id(),
 			std::time::SystemTime::now()
 				.duration_since(std::time::UNIX_EPOCH)
@@ -303,12 +303,34 @@ fn update_binary_path() -> PathBuf {
 	let home = std::env::var_os("HOME")
 		.map(PathBuf::from)
 		.unwrap_or_else(|| PathBuf::from("."));
-	home.join(".local/bin/iris-gtk")
+	home.join(".local/bin/iris")
 }
 
-/// Downloads the release archive, signature, and checksum, verifies them, and installs `iris-gtk`
-/// into `$HOME/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`).
+/// True when Iris is running inside a Flatpak sandbox, where Flatpak manages updates.
+pub fn is_flatpak() -> bool {
+	std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
+}
+
+/// Returns the Flatpak update command when running inside Flatpak.
+pub fn flatpak_update_message() -> Option<String> {
+	if !is_flatpak() {
+		return None;
+	}
+	let id = std::env::var("FLATPAK_ID").unwrap_or_else(|_| "com.bevry.iris".to_string());
+	Some(format!(
+		"This copy is managed by Flatpak. Update it with: flatpak update {id}"
+	))
+}
+
+/// Downloads the release archive, signature, and checksum, verifies them, and installs `iris`
+/// into `$HOME/.local/bin/iris` (or `IRIS_UPDATE_BIN`).
 pub fn install_update(asset: &UpdateAsset) -> Result<PathBuf, String> {
+	if is_flatpak() {
+		let id = std::env::var("FLATPAK_ID").unwrap_or_else(|_| "com.bevry.iris".to_string());
+		return Err(format!(
+			"This copy is managed by Flatpak. Update it with: flatpak update {id}"
+		));
+	}
 	let Some(checksum_url) = asset.checksum_url.as_deref() else {
 		return Err("The release has no checksum file for this download. Use the release page instead.".into());
 	};
@@ -396,9 +418,9 @@ mod tests {
 			"body":"Notes",
 			"assets":[
 				{"name":"Iris.zip","browser_download_url":"https://example.test/Iris.zip"},
-				{"name":"iris-gtk-linux-x86_64.tar.gz","browser_download_url":"https://example.test/iris-gtk-linux-x86_64.tar.gz"},
-				{"name":"iris-gtk-linux-x86_64.tar.gz.sha256","browser_download_url":"https://example.test/iris-gtk-linux-x86_64.tar.gz.sha256"},
-				{"name":"iris-gtk-linux-x86_64.tar.gz.sig","browser_download_url":"https://example.test/iris-gtk-linux-x86_64.tar.gz.sig"}
+				{"name":"iris-linux-x86_64.tar.gz","browser_download_url":"https://example.test/iris-linux-x86_64.tar.gz"},
+				{"name":"iris-linux-x86_64.tar.gz.sha256","browser_download_url":"https://example.test/iris-linux-x86_64.tar.gz.sha256"},
+				{"name":"iris-linux-x86_64.tar.gz.sig","browser_download_url":"https://example.test/iris-linux-x86_64.tar.gz.sig"}
 			]
 		}"#;
 		let status = parse_release_for_arch("0.1.0", "x86_64", json).unwrap();
@@ -406,15 +428,15 @@ mod tests {
 			panic!("expected an available update");
 		};
 		let asset = asset.unwrap();
-		assert_eq!(asset.name, "iris-gtk-linux-x86_64.tar.gz");
-		assert_eq!(asset.url, "https://example.test/iris-gtk-linux-x86_64.tar.gz");
+		assert_eq!(asset.name, "iris-linux-x86_64.tar.gz");
+		assert_eq!(asset.url, "https://example.test/iris-linux-x86_64.tar.gz");
 		assert_eq!(
 			asset.checksum_url.as_deref(),
-			Some("https://example.test/iris-gtk-linux-x86_64.tar.gz.sha256")
+			Some("https://example.test/iris-linux-x86_64.tar.gz.sha256")
 		);
 		assert_eq!(
 			asset.signature_url.as_deref(),
-			Some("https://example.test/iris-gtk-linux-x86_64.tar.gz.sig")
+			Some("https://example.test/iris-linux-x86_64.tar.gz.sig")
 		);
 		let UpdateStatus::Available { asset: other, .. } = parse_release_for_arch("0.1.0", "aarch64", json).unwrap()
 		else {
@@ -425,8 +447,7 @@ mod tests {
 
 	#[test]
 	fn parses_and_verifies_checksums() {
-		let checksum =
-			"ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789  iris-gtk-linux-x86_64.tar.gz\n";
+		let checksum = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789  iris-linux-x86_64.tar.gz\n";
 		assert_eq!(
 			parse_checksum(checksum).as_deref(),
 			Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
@@ -445,26 +466,26 @@ mod tests {
 				.map(|duration| duration.as_nanos())
 				.unwrap_or(0)
 		));
-		let package = base.join("iris-gtk-linux-x86_64");
+		let package = base.join("iris-linux-x86_64");
 		std::fs::create_dir_all(&package).unwrap();
-		let fake_binary = package.join("iris-gtk");
+		let fake_binary = package.join("iris");
 		std::fs::write(&fake_binary, b"\x7fELF\x02\x01\x01 test binary").unwrap();
 		let package_root = base.join("dist");
 		std::fs::create_dir_all(&package_root).unwrap();
-		let archive = package_root.join("iris-gtk-linux-x86_64.tar.gz");
+		let archive = package_root.join("iris-linux-x86_64.tar.gz");
 		let tar = Command::new("tar")
 			.arg("-czf")
 			.arg(&archive)
 			.arg("-C")
 			.arg(&base)
-			.arg("iris-gtk-linux-x86_64")
+			.arg("iris-linux-x86_64")
 			.output()
 			.unwrap();
 		assert!(tar.status.success());
 		let digest = sha256_hex(&archive).unwrap();
-		let checksum = package_root.join("iris-gtk-linux-x86_64.tar.gz.sha256");
-		std::fs::write(&checksum, format!("{digest}  iris-gtk-linux-x86_64.tar.gz\n")).unwrap();
-		let target = base.join("installed/bin/iris-gtk");
+		let checksum = package_root.join("iris-linux-x86_64.tar.gz.sha256");
+		std::fs::write(&checksum, format!("{digest}  iris-linux-x86_64.tar.gz\n")).unwrap();
+		let target = base.join("installed/bin/iris");
 		install_archive(&archive, Some(&checksum), &target).unwrap();
 		let installed = std::fs::read(&target).unwrap();
 		assert!(installed.starts_with(b"\x7fELF"));
@@ -472,7 +493,7 @@ mod tests {
 		let mut bad = checksum.clone();
 		bad.set_extension("bad.sha256");
 		std::fs::write(&bad, format!("{}  bad\n", "0".repeat(64))).unwrap();
-		let bad_target = base.join("installed/bin/iris-gtk-bad");
+		let bad_target = base.join("installed/bin/iris-bad");
 		assert!(install_archive(&archive, Some(&bad), &bad_target).is_err());
 		assert!(!bad_target.exists());
 		let _ = std::fs::remove_dir_all(&base);
@@ -488,34 +509,34 @@ mod tests {
 				.map(|duration| duration.as_nanos())
 				.unwrap_or(0)
 		));
-		let package = base.join("iris-gtk-linux-x86_64");
+		let package = base.join("iris-linux-x86_64");
 		std::fs::create_dir_all(&package).unwrap();
-		std::fs::write(package.join("iris-gtk"), b"\x7fELF\x02\x01\x01 test binary").unwrap();
-		let archive = base.join("iris-gtk-linux-x86_64.tar.gz");
+		std::fs::write(package.join("iris"), b"\x7fELF\x02\x01\x01 test binary").unwrap();
+		let archive = base.join("iris-linux-x86_64.tar.gz");
 		let tar = Command::new("tar")
 			.arg("-czf")
 			.arg(&archive)
 			.arg("-C")
 			.arg(&base)
-			.arg("iris-gtk-linux-x86_64")
+			.arg("iris-linux-x86_64")
 			.output()
 			.unwrap();
 		assert!(tar.status.success());
 		let digest = sha256_hex(&archive).unwrap();
-		let checksum = base.join("iris-gtk-linux-x86_64.tar.gz.sha256");
-		std::fs::write(&checksum, format!("{digest}  iris-gtk-linux-x86_64.tar.gz\n")).unwrap();
+		let checksum = base.join("iris-linux-x86_64.tar.gz.sha256");
+		std::fs::write(&checksum, format!("{digest}  iris-linux-x86_64.tar.gz\n")).unwrap();
 		let signing = SigningKey::from_bytes(&[7u8; 32]);
 		let public_key = signing.verifying_key().to_bytes();
-		let signature = base.join("iris-gtk-linux-x86_64.tar.gz.sig");
+		let signature = base.join("iris-linux-x86_64.tar.gz.sig");
 		let signed_bytes = signing.sign(&std::fs::read(&archive).unwrap());
 		std::fs::write(&signature, signed_bytes.to_bytes()).unwrap();
 		let asset = UpdateAsset {
-			name: "iris-gtk-linux-x86_64.tar.gz".into(),
+			name: "iris-linux-x86_64.tar.gz".into(),
 			url: format!("file://{}", archive.display()),
 			checksum_url: Some(format!("file://{}", checksum.display())),
 			signature_url: Some(format!("file://{}", signature.display())),
 		};
-		let target = base.join("bin/iris-gtk");
+		let target = base.join("bin/iris");
 		install_update_to(
 			&asset,
 			asset.checksum_url.as_deref().unwrap(),
@@ -528,10 +549,10 @@ mod tests {
 		assert!(installed.starts_with(b"\x7fELF"));
 
 		// A different key must refuse the same archive and leave the target untouched.
-		let bad_sig = base.join("iris-gtk-linux-x86_64.tar.gz.badsig");
+		let bad_sig = base.join("iris-linux-x86_64.tar.gz.badsig");
 		let wrong_key = SigningKey::from_bytes(&[9u8; 32]);
 		std::fs::write(&bad_sig, wrong_key.sign(&std::fs::read(&archive).unwrap()).to_bytes()).unwrap();
-		let bad_target = base.join("bin/iris-gtk-untrusted");
+		let bad_target = base.join("bin/iris-untrusted");
 		assert!(
 			install_update_to(
 				&asset,

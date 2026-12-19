@@ -307,6 +307,9 @@ fn try_enable_extension() -> ExtensionEnable {
 /// Installs or updates the GNOME shortcuts and the Iris Quick Fix extension, then registers the
 /// matching GNOME custom keys. Quick Fix can be a key chord or the default `TapCtrl` trigger.
 pub fn install_gnome_shortcuts(settings: &Settings) -> Result<String, String> {
+	if crate::updates::is_flatpak() {
+		return Err("GNOME shortcuts and the Iris Quick Fix extension cannot be installed from the Flatpak sandbox. Install them from a host build with iris --install-shortcuts; extension files are in /app/share/com.bevry.iris/gnome-extension.".into());
+	}
 	let open = Trigger::parse(&settings.open_shortcut, false)?;
 	let quick = Trigger::parse(&settings.quick_fix_shortcut, true)?;
 	if open.canonical() == quick.canonical() {
@@ -354,13 +357,13 @@ pub fn install_gnome_shortcuts(settings: &Settings) -> Result<String, String> {
 	};
 	let open_schema = schema(OPEN_PATH);
 	run_gsettings(&["set", &open_schema, "name", "Iris"])?;
-	run_gsettings(&["set", &open_schema, "command", "iris-gtk --open"])?;
+	run_gsettings(&["set", &open_schema, "command", "iris --open"])?;
 	run_gsettings(&["set", &open_schema, "binding", &open_binding])?;
 	let quick_label = match &quick {
 		Trigger::Keys(shortcut) => {
 			let quick_schema = schema(QUICK_FIX_PATH);
 			run_gsettings(&["set", &quick_schema, "name", "Iris Quick Fix"])?;
-			run_gsettings(&["set", &quick_schema, "command", "iris-gtk --quick-fix"])?;
+			run_gsettings(&["set", &quick_schema, "command", "iris --quick-fix"])?;
 			run_gsettings(&["set", &quick_schema, "binding", &shortcut.gnome_binding()])?;
 			shortcut.canonical()
 		}

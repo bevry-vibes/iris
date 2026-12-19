@@ -67,7 +67,7 @@ fn find_window(conn: &RustConnection, root: u32, pid: u32, title: &str) -> Optio
 
 fn focus_bridge_path() -> Option<std::path::PathBuf> {
 	let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|value| !value.is_empty())?;
-	Some(std::path::PathBuf::from(runtime).join("bevry-iris-gtk/focus-app"))
+	Some(std::path::PathBuf::from(runtime).join("bevry-iris/focus-app"))
 }
 
 /// Reads the focused app id written by the Iris Quick Fix GNOME Shell extension.
@@ -77,7 +77,8 @@ fn extension_focus_state() -> Option<Option<String>> {
 	let path = focus_bridge_path()?;
 	let raw = std::fs::read_to_string(path).ok()?;
 	let app = raw.trim();
-	if app.is_empty() || app.to_lowercase().contains("iris-gtk") || app.eq_ignore_ascii_case("iris") {
+	let lower = app.to_lowercase();
+	if app.is_empty() || lower == "iris" || lower == "com.bevry.iris" || lower.contains("bevry-iris") {
 		return Some(None);
 	}
 	Some(Some(app.to_string()))

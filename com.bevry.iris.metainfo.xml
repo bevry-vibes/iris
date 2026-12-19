@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.bevry.iris</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND RPL-1.5</project_license>
+  <name>Iris</name>
+  <summary>Fix grammar and change tone with local Ollama models</summary>
+  <developer id="org.bevry">
+    <name>Bevry and Iris contributors</name>
+  </developer>
+  <description>
+    <p>
+      Iris is a private grammar and tone checker for Fedora Linux. It fixes
+      spelling, grammar, and tone with a local Ollama model, so your text stays
+      on your computer.
+    </p>
+    <ul>
+      <li>Fix grammar or rewrite in Professional, Friendly, Shorter, Clearer, and Funny tones.</li>
+      <li>Quick Fix reads the focused text box through accessibility and replaces it in place.</li>
+      <li>Keep names, mentions, links, code, and words you add unchanged.</li>
+      <li>Check a word for its definition, usage guide, and etymology.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.bevry.iris.desktop</launchable>
+  <provides>
+    <binary>iris</binary>
+  </provides>
+  <url type="homepage">https://github.com/bevry-vibes/iris</url>
+  <url type="bugtracker">https://github.com/bevry-vibes/iris/issues</url>
+  <url type="vcs-browser">https://github.com/bevry-vibes/iris</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Fix and tone checks with a word diff</caption>
+      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.12.0/docs/images/linux.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings and Ollama model selection</caption>
+      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.12.0/docs/images/linux-settings.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>First-run setup wizard</caption>
+      <image>https://raw.githubusercontent.com/bevry-vibes/iris/v0.12.0/docs/images/linux-setup.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.12.0" date="2026-12-19">
+      <description>
+        <p>Flatpak packaging, aarch64 release assets, and the iris command name, with AT-SPI Quick Fix, the TapCtrl GNOME extension, signed updates, and HTTPS Ollama support.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

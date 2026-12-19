@@ -88,13 +88,16 @@ pub fn open_setup(
 	));
 	welcome.append(&hint("You can change these choices later in Settings."));
 	welcome.append(&heading("Let Iris read and replace text"));
-	let a11y_status = hint(if crate::accessibility::accessibility_enabled() {
+	let flatpak = crate::updates::is_flatpak();
+	let a11y_status = hint(if flatpak {
+		"Accessibility is controlled by the host desktop in Flatpak. Turn it on in GNOME Settings or with host Iris."
+	} else if crate::accessibility::accessibility_enabled() {
 		"Accessibility is on. Quick Fix can read and replace the focused text box directly."
 	} else {
 		"Turn on accessibility to let Quick Fix read and replace the text box you are in. Without it, Quick Fix uses the clipboard."
 	});
 	let a11y_button = Button::with_label("Enable accessibility");
-	if crate::accessibility::accessibility_enabled() {
+	if flatpak || crate::accessibility::accessibility_enabled() {
 		a11y_button.set_sensitive(false);
 	}
 	let a11y_row = GtkBox::new(Orientation::Horizontal, 8);

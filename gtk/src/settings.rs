@@ -1,5 +1,5 @@
-//! Settings stored in `$XDG_CONFIG_HOME/bevry-iris-gtk/settings.json`.
-//! `IRIS_GTK_HOME` overrides the directory, for tests.
+//! Settings stored in `$XDG_CONFIG_HOME/bevry-iris/settings.json`.
+//! `IRIS_HOME` overrides the directory, for tests.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -136,7 +136,7 @@ impl Default for Settings {
 }
 
 pub fn config_dir() -> PathBuf {
-	if let Ok(home) = std::env::var("IRIS_GTK_HOME")
+	if let Ok(home) = std::env::var("IRIS_HOME")
 		&& !home.trim().is_empty()
 	{
 		return PathBuf::from(home);
@@ -144,10 +144,10 @@ pub fn config_dir() -> PathBuf {
 	if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
 		&& !xdg.trim().is_empty()
 	{
-		return PathBuf::from(xdg).join("bevry-iris-gtk");
+		return PathBuf::from(xdg).join("bevry-iris");
 	}
 	let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-	PathBuf::from(home).join(".config/bevry-iris-gtk")
+	PathBuf::from(home).join(".config/bevry-iris")
 }
 
 pub fn settings_path() -> PathBuf {
@@ -305,10 +305,10 @@ pub fn autostart_path() -> PathBuf {
 	if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
 		&& !xdg.trim().is_empty()
 	{
-		return PathBuf::from(xdg).join("autostart/bevry-iris-gtk.desktop");
+		return PathBuf::from(xdg).join("autostart/bevry-iris.desktop");
 	}
 	let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-	PathBuf::from(home).join(".config/autostart/bevry-iris-gtk.desktop")
+	PathBuf::from(home).join(".config/autostart/bevry-iris.desktop")
 }
 
 #[cfg(test)]

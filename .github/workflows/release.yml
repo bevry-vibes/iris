@@ -10,13 +10,21 @@ permissions:
 
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     container: fedora:45
     steps:
       - uses: actions/checkout@v7
       - name: Install Fedora build dependencies
-        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip
+        run: dnf install -y gtk4-devel pkgconf-pkg-config gcc curl tar gzip gjs
       - name: Install Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -24,19 +32,21 @@ jobs:
       - name: Run GTK tests
         working-directory: gtk
         run: cargo test --locked
+      - name: Run GNOME extension gesture tests
+        run: gjs -m gtk/gnome-extension/gesture.test.mjs
       - name: Build release binary and package
-        run: scripts/build-linux-gtk.sh
+        run: scripts/build-linux.sh
       - name: Smoke test the binary without Ollama
         run: |
-          ./dist/iris-gtk-linux-x86_64/iris-gtk --version
-          ./dist/iris-gtk-linux-x86_64/iris-gtk --help | head -5
+          ./dist/iris-linux-${{ matrix.arch }}/iris --version
+          ./dist/iris-linux-${{ matrix.arch }}/iris --help | head -5
       - name: Upload Linux package
         uses: actions/upload-artifact@v4
         with:
-          name: linux-gtk-package
+          name: linux-package-${{ matrix.arch }}
           path: |
-            dist/iris-gtk-linux-x86_64.tar.gz
-            dist/iris-gtk-linux-x86_64.tar.gz.sha256
+            dist/iris-linux-${{ matrix.arch }}.tar.gz
+            dist/iris-linux-${{ matrix.arch }}.tar.gz.sha256
 
   publish:
     needs: build-linux
@@ -45,9 +55,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
-          name: linux-gtk-package
+          pattern: linux-package-*
           path: dist
-      - name: Sign Linux package
+          merge-multiple: true
+      - name: Sign Linux packages
         env:
           IRIS_RELEASE_SIGNING_KEY: ${{ secrets.IRIS_RELEASE_SIGNING_KEY }}
         run: |
@@ -59,20 +70,22 @@ jobs:
           trap 'rm -f "$key"' EXIT
           chmod 600 "$key"
           printf '%s\n' "$IRIS_RELEASE_SIGNING_KEY" > "$key"
-          openssl pkeyutl -sign -inkey "$key" -rawin \
-            -in dist/iris-gtk-linux-x86_64.tar.gz \
-            -out dist/iris-gtk-linux-x86_64.tar.gz.sig
-          openssl pkeyutl -verify -pubin -inkey gtk/assets/iris-release-public.pem -rawin \
-            -in dist/iris-gtk-linux-x86_64.tar.gz \
-            -sigfile dist/iris-gtk-linux-x86_64.tar.gz.sig
+          for archive in dist/iris-linux-*.tar.gz; do
+            openssl pkeyutl -sign -inkey "$key" -rawin \
+              -in "$archive" \
+              -out "$archive.sig"
+            openssl pkeyutl -verify -pubin -inkey gtk/assets/iris-release-public.pem -rawin \
+              -in "$archive" \
+              -sigfile "$archive.sig"
+          done
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/iris-gtk-linux-x86_64.tar.gz \
-            dist/iris-gtk-linux-x86_64.tar.gz.sha256 \
-            dist/iris-gtk-linux-x86_64.tar.gz.sig \
+            dist/iris-linux-*.tar.gz \
+            dist/iris-linux-*.tar.gz.sha256 \
+            dist/iris-linux-*.tar.gz.sig \
             --title "$GITHUB_REF_NAME" \
             --notes-from-tag

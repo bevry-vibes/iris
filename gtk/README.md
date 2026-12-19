@@ -1,9 +1,9 @@
-# Iris GTK
+# Iris
 
-`iris-gtk` is the Fedora Linux front end for Iris.
+`iris` is the Fedora Linux front end for Iris.
 It uses GTK4 for the interface and Ollama for local model inference.
 
-See [docs/linux-gtk.md](../docs/linux-gtk.md) for install, build, settings, and command-line usage.
+See [docs/linux.md](../docs/linux.md) for install, build, settings, and command-line usage.
 
 ## Layout
 
@@ -30,24 +30,24 @@ See [docs/linux-gtk.md](../docs/linux-gtk.md) for install, build, settings, and 
 - `src/settings.rs`: `settings.json`, autostart entry, and settings defaults.
 - `src/window_state.rs`: X11 window rectangle restore and active-app detection through the extension focus file, X11, and AT-SPI.
 - `src/style.css`: risograph paper and pink styling.
-- `assets/com.bevry.iris-gtk.desktop`: desktop entry.
+- `assets/com.bevry.iris.desktop`: desktop entry.
 
 ## Commands
 
 ```bash
 cargo test --locked
 cargo build --release --locked
-../scripts/build-linux-gtk.sh
+../scripts/build-linux.sh
 ```
 
 Test hooks:
 
-- `IRIS_GTK_PREFILL` fills the editor at launch.
-- `IRIS_GTK_AUTOCHECK=1` starts a check at launch.
-- `IRIS_GTK_HOME` changes the settings directory.
-- `IRIS_GTK_SKIP_SETUP=1` skips the setup wizard.
-- `IRIS_GTK_OPEN_SETTINGS=1` opens Settings at launch.
-- `IRIS_GTK_OPEN_SETUP=1` opens Setup at launch.
-- `IRIS_GTK_NO_TRAY=1` disables the tray.
-- `IRIS_GTK_BACKEND=wayland` forces the native Wayland backend.
+- `IRIS_PREFILL` fills the editor at launch.
+- `IRIS_AUTOCHECK=1` starts a check at launch.
+- `IRIS_HOME` changes the settings directory.
+- `IRIS_SKIP_SETUP=1` skips the setup wizard.
+- `IRIS_OPEN_SETTINGS=1` opens Settings at launch.
+- `IRIS_OPEN_SETUP=1` opens Setup at launch.
+- `IRIS_NO_TRAY=1` disables the tray.
+- `IRIS_BACKEND=wayland` forces the native Wayland backend.
 - `IRIS_UPDATE_BIN` overrides the binary installed by self-update.

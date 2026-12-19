@@ -1,6 +1,6 @@
 //! Iris for Fedora Linux: GTK4 interface and Ollama backend.
 //!
-//! GUI: run `iris-gtk` with no arguments.
+//! GUI: run `iris` with no arguments.
 //! Headless: `--check`, `--list-models`, `--smoke-test`, `--version`, `--help`.
 
 mod accessibility;
@@ -33,21 +33,21 @@ use prompts::Mode;
 use settings::Settings;
 
 const USAGE: &str = "\
-Iris GTK for Fedora Linux
+Iris for Fedora Linux
 
 Usage:
-  iris-gtk                              Open the GTK window
-  iris-gtk --open                       Open or focus the Iris window
-  iris-gtk --quick-fix                  Fix the focused text box or clipboard text with Ollama
-  iris-gtk --install-shortcuts          Install the GNOME shortcuts and Iris Quick Fix extension
-  iris-gtk --check-update               Check GitHub for a newer Linux release
-  iris-gtk --install-update             Download, verify, and install the latest Linux release
-  iris-gtk --check [TEXT] [options]     Check text with Ollama (reads stdin when TEXT is omitted or -)
-  iris-gtk --lookup <word> [options]    Show definition, usage guide, and etymology for a word
-  iris-gtk --list-models [options]      List installed Ollama models
-  iris-gtk --smoke-test [options]       Check the Ollama connection and print a summary
-  iris-gtk --version                    Print the version
-  iris-gtk --help                       Print this help
+  iris                              Open the GTK window
+  iris --open                       Open or focus the Iris window
+  iris --quick-fix                  Fix the focused text box or clipboard text with Ollama
+  iris --install-shortcuts          Install the GNOME shortcuts and Iris Quick Fix extension
+  iris --check-update               Check GitHub for a newer Linux release
+  iris --install-update             Download, verify, and install the latest Linux release
+  iris --check [TEXT] [options]     Check text with Ollama (reads stdin when TEXT is omitted or -)
+  iris --lookup <word> [options]    Show definition, usage guide, and etymology for a word
+  iris --list-models [options]      List installed Ollama models
+  iris --smoke-test [options]       Check the Ollama connection and print a summary
+  iris --version                    Print the version
+  iris --help                       Print this help
 
 Options:
   --mode <id>          fix, professional, friendly, concise, clearer, funny, or a custom tone id
@@ -59,7 +59,7 @@ Options:
 Environment:
   OLLAMA_HOST          Default Ollama server when settings.json has no URL
   IRIS_OLLAMA_MODEL    Default model when settings.json has no model
-  IRIS_GTK_HOME        Directory that holds settings.json (tests)
+  IRIS_HOME        Directory that holds settings.json (tests)
 ";
 
 struct Args {
@@ -170,7 +170,7 @@ fn run_cli(args: Args) -> Result<ExitCode, String> {
 		return Err("not a cli command".into());
 	}
 	if args.version {
-		println!("iris-gtk {}", env!("CARGO_PKG_VERSION"));
+		println!("iris {}", env!("CARGO_PKG_VERSION"));
 		return Ok(ExitCode::SUCCESS);
 	}
 	if args.explain && !args.check_set {
@@ -334,6 +334,11 @@ fn run_update_cli(args: &Args) -> Result<ExitCode, String> {
 	if args.check_update && args.install_update {
 		return Err("Use either --check-update or --install-update, not both.".into());
 	}
+	if args.install_update
+		&& let Some(message) = updates::flatpak_update_message()
+	{
+		return Err(message);
+	}
 	let status = updates::check_for_update(env!("CARGO_PKG_VERSION")).map_err(|error| error.to_string())?;
 	let (current, latest, url, available) = match &status {
 		updates::UpdateStatus::UpToDate { current, latest, .. } => (current.as_str(), latest.as_str(), "", false),
@@ -412,7 +417,7 @@ pub(crate) fn run_quick_fix() -> Result<QuickFixOutcome, String> {
 		Ok(captured) => Some(captured),
 		Err(crate::focus::FocusError::Unavailable(error)) => {
 			if std::env::var_os("IRIS_DEBUG").is_some() {
-				eprintln!("iris-gtk: focus capture failed: {error}");
+				eprintln!("iris: focus capture failed: {error}");
 			}
 			None
 		}
@@ -483,7 +488,7 @@ pub(crate) fn run_quick_fix() -> Result<QuickFixOutcome, String> {
 			}
 			Err(error) => {
 				if std::env::var_os("IRIS_DEBUG").is_some() {
-					eprintln!("iris-gtk: direct replace failed: {error}");
+					eprintln!("iris: direct replace failed: {error}");
 				}
 				clipboard::write_clipboard(&result.text)?;
 				return Ok(QuickFixOutcome {
@@ -505,7 +510,7 @@ fn main() -> ExitCode {
 	let args = match parse_args() {
 		Ok(args) => args,
 		Err(error) => {
-			eprintln!("iris-gtk: {error}\n\n{USAGE}");
+			eprintln!("iris: {error}\n\n{USAGE}");
 			return ExitCode::from(2);
 		}
 	};
@@ -513,7 +518,7 @@ fn main() -> ExitCode {
 		return match run_update_cli(&args) {
 			Ok(code) => code,
 			Err(error) => {
-				eprintln!("iris-gtk: {error}");
+				eprintln!("iris: {error}");
 				ExitCode::from(1)
 			}
 		};
@@ -526,7 +531,7 @@ fn main() -> ExitCode {
 				ExitCode::SUCCESS
 			}
 			Err(error) => {
-				eprintln!("iris-gtk: {error}");
+				eprintln!("iris: {error}");
 				ExitCode::from(1)
 			}
 		};
@@ -540,7 +545,7 @@ fn main() -> ExitCode {
 			}
 			Err(error) => {
 				clipboard::notify("Iris Quick Fix", &error);
-				eprintln!("iris-gtk: {error}");
+				eprintln!("iris: {error}");
 				ExitCode::from(1)
 			}
 		};
@@ -551,28 +556,28 @@ fn main() -> ExitCode {
 		match run_cli(args) {
 			Ok(code) => return code,
 			Err(error) => {
-				eprintln!("iris-gtk: {error}");
+				eprintln!("iris: {error}");
 				return ExitCode::from(1);
 			}
 		}
 	}
-	if std::env::var("IRIS_GTK_HEADLESS").is_ok() {
-		eprintln!("iris-gtk: no display requested");
+	if std::env::var("IRIS_HEADLESS").is_ok() {
+		eprintln!("iris: no display requested");
 		return ExitCode::from(1);
 	}
 	// GNOME on Wayland places new windows under the pointer and does not let clients choose
 	// their position. Use XWayland when it is available so the window geometry is restored.
 	if std::env::var_os("GDK_BACKEND").is_none()
 		&& std::env::var_os("DISPLAY").is_some()
-		&& !std::env::var("IRIS_GTK_BACKEND").is_ok_and(|value| value.eq_ignore_ascii_case("wayland"))
+		&& !std::env::var("IRIS_BACKEND").is_ok_and(|value| value.eq_ignore_ascii_case("wayland"))
 	{
 		// SAFETY: this runs before GTK starts and before any other thread is created.
 		unsafe {
 			std::env::set_var("GDK_BACKEND", "x11");
 		}
 	}
-	let application = gtk::Application::builder().application_id("com.bevry.iris-gtk").build();
+	let application = gtk::Application::builder().application_id("com.bevry.iris").build();
 	application.connect_activate(|app| app::build_ui(app));
-	let _ = application.run_with_args::<&str>(&["iris-gtk"]);
+	let _ = application.run_with_args::<&str>(&["iris"]);
 	ExitCode::SUCCESS
 }

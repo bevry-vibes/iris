@@ -17,16 +17,19 @@ Add the missing Iris functionality to the Fedora GTK app, fix the off-task false
 6. **Focused-app Quick Fix and tap-twice Ctrl.** Add AT-SPI focused text capture and direct replacement with XTest and clipboard fallbacks, accessibility controls in Setup and Settings, safety rules for unchanged, translated, heavy, focus-changed, password, and excluded apps, an embedded GNOME Shell extension for the default tap-twice Ctrl trigger and Wayland focused-app detection, and a one-time `shortcutVersion` migration.
 7. **Self-update.** Match the Linux release tarball and SHA-256 asset, verify with `sha2`, unpack with `tar`, atomically replace the user-local binary, add **Install update** to Settings › Updates, and add the `v*` tag release workflow.
 8. **Remote HTTPS, signed releases, and extension checks.** Enable rustls HTTPS for remote Ollama URLs, sign release tarballs with Ed25519 in the tag workflow, verify the embedded public key in `updates.rs`, add `--check-update` and `--install-update` CLI commands, test the GNOME gesture state machine with `gjs`, and queue the extension in `org.gnome.shell enabled-extensions` when GNOME Shell cannot hot-load it.
+9. **Flatpak, aarch64, and Iris naming.** Rename the package, binary, CLI, desktop entry, app ID, Flatpak ID, env hooks, docs, and release assets from `iris-gtk` to `iris`; add the Flatpak manifest and vendored Cargo sources; extend the release workflow to build and sign x86_64 and aarch64 tarballs.
 
 ## verification
 
 - `(cd gtk && cargo test --locked)` passes with tests for retry, insights, translation, learning, settings, and shortcuts.
-- `scripts/build-linux-gtk.sh` builds and stages the package.
+- `scripts/build-linux.sh` builds and stages the package.
 - CLI checks cover `--explain`, `--lookup`, and a short imperative input such as `make me better english`.
 - Window geometry and launcher behavior stay unchanged.
 - AT-SPI direct Quick Fix is verified live with the accessibility setting restored afterward; self-update archive extraction and checksum verification are covered by tests.
-- The release workflow publishes `iris-gtk-linux-x86_64.tar.gz` with its `.tar.gz.sha256` and Ed25519 `.tar.gz.sig` assets on `v*` tags.
+- The release workflow publishes x86_64 and aarch64 `iris-linux-<arch>.tar.gz` tarballs with `.tar.gz.sha256` and Ed25519 `.tar.gz.sig` assets on `v*` tags.
 - `gjs -m gtk/gnome-extension/gesture.test.mjs` passes for the tap-twice Ctrl state machine.
 - HTTPS client probe reached `https://example.com` through rustls (HTTP error response, not a transport error).
-- Release workflow `v0.11.0` published `iris-gtk-linux-x86_64.tar.gz`, `.sha256`, and `.sig`; OpenSSL verified the signature and `--install-update` downloaded, verified, and installed the real release into a test path (`iris-gtk 0.11.0`).
+- Release workflow `v0.11.0` published signed assets; OpenSSL verified the signature and `--install-update` downloaded, verified, and installed the release into a test path.
 - The GNOME extension install queued `iris-quickfix@bevry.org` in `org.gnome.shell enabled-extensions` on GNOME 51 Wayland; activation awaits logout/login.
+- Flatpak manifest builds and bundles `com.bevry.iris`; installed Flatpak reports `iris 0.11.0`, reaches `--check-update`, rejects in-sandbox update/shortcut writes with clear host messages, and passes direct AT-SPI and clipboard Quick Fix tests.
+- The x86_64/aarch64 release matrix publishes `iris-linux-<arch>.tar.gz` with signatures and checksums on `v0.12.0`.

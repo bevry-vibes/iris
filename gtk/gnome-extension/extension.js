@@ -1,8 +1,8 @@
 // Iris Quick Fix trigger and focused-app bridge for GNOME Shell.
 //
 // Tap Ctrl twice (release within 300 ms, second tap within 400 ms of the first release) to run
-// `iris-gtk --quick-fix`. The extension also writes the focused window's app id to
-// `$XDG_RUNTIME_DIR/bevry-iris-gtk/focus-app` so per-app tones and excluded apps work for native
+// `iris --quick-fix`. The extension also writes the focused window's app id to
+// `$XDG_RUNTIME_DIR/bevry-iris/focus-app` so per-app tones and excluded apps work for native
 // Wayland windows too.
 
 import Clutter from 'gi://Clutter';
@@ -17,7 +17,7 @@ function now_ms() {
 }
 
 function focusDirectory() {
-    return GLib.build_filenamev([GLib.get_user_runtime_dir(), 'bevry-iris-gtk']);
+    return GLib.build_filenamev([GLib.get_user_runtime_dir(), 'bevry-iris']);
 }
 
 function focusPath() {
@@ -25,7 +25,7 @@ function focusPath() {
 }
 
 function tapTriggerEnabled() {
-    const marker = GLib.build_filenamev([GLib.get_user_config_dir(), 'bevry-iris-gtk', 'tap-ctrl-enabled']);
+    const marker = GLib.build_filenamev([GLib.get_user_config_dir(), 'bevry-iris', 'tap-ctrl-enabled']);
     try {
         const [ok, bytes] = GLib.file_get_contents(marker);
         if (!ok)
@@ -38,8 +38,8 @@ function tapTriggerEnabled() {
 }
 
 function runQuickFix() {
-    const local = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'iris-gtk']);
-    const binary = GLib.file_test(local, GLib.FileTest.IS_EXECUTABLE) ? local : 'iris-gtk';
+    const local = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'iris']);
+    const binary = GLib.file_test(local, GLib.FileTest.IS_EXECUTABLE) ? local : 'iris';
     try {
         Gio.Subprocess.new([binary, '--quick-fix'], Gio.SubprocessFlags.NONE);
     } catch (error) {
@@ -132,7 +132,7 @@ export default class IrisQuickFixExtension extends Extension {
             appId = candidates.find(value => typeof value === 'string' && value.trim().length > 0) ?? '';
         }
         const lower = appId.toLowerCase();
-        if (lower === 'iris' || lower.includes('iris-gtk') || lower.includes('bevry-iris'))
+        if (lower === 'iris' || lower === 'com.bevry.iris' || lower.includes('bevry-iris'))
             appId = '';
         try {
             GLib.mkdir_with_parents(focusDirectory(), 0o700);

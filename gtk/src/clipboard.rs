@@ -8,8 +8,18 @@ fn has_env(name: &str) -> bool {
 	std::env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
+fn clipboard_command(command: &str) -> Command {
+	if crate::updates::is_flatpak() {
+		let mut cmd = Command::new("flatpak-spawn");
+		cmd.args(["--host", command]);
+		cmd
+	} else {
+		Command::new(command)
+	}
+}
+
 fn run_capture(command: &str, args: &[&str]) -> Result<String, String> {
-	let output = Command::new(command)
+	let output = clipboard_command(command)
 		.args(args)
 		.output()
 		.map_err(|error| format!("{command}: {error}"))?;
@@ -31,7 +41,7 @@ fn run_write(command: &str, args: &[&str], text: &str) -> Result<(), String> {
 	let error_path = std::env::temp_dir().join(format!("iris-clipboard-{}-{nanos}.err", std::process::id()));
 	let error_file = std::fs::File::create(&error_path).map_err(|error| format!("{command}: {error}"))?;
 	let error_handle = error_file.try_clone().map_err(|error| format!("{command}: {error}"))?;
-	let mut child = Command::new(command)
+	let mut child = clipboard_command(command)
 		.args(args)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::null())

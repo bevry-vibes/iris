@@ -1,0 +1,68 @@
+app-id: com.bevry.iris
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+command: iris
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.a11y.Bus
+  - --talk-name=org.freedesktop.Flatpak
+  - --filesystem=xdg-run/at-spi
+  - --filesystem=xdg-run/bevry-iris
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+
+modules:
+  - name: iris
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/iris/cargo
+    build-commands:
+      - cargo build --release --locked --offline --manifest-path gtk/Cargo.toml --target-dir target
+      - install -Dm755 target/release/iris /app/bin/iris
+      - install -Dm644 gtk/assets/com.bevry.iris.desktop /app/share/applications/com.bevry.iris.desktop
+      - install -Dm644 assets/icon.png /app/share/icons/hicolor/512x512/apps/com.bevry.iris.png
+      - install -Dm644 com.bevry.iris.metainfo.xml /app/share/metainfo/com.bevry.iris.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/com.bevry.iris/LICENSE
+      - install -Dm644 LICENSE.md /app/share/licenses/com.bevry.iris/LICENSE.md
+      - install -Dm644 gtk/assets/iris-release-public.pem /app/share/com.bevry.iris/iris-release-public.pem
+      - install -Dm644 gtk/gnome-extension/metadata.json /app/share/com.bevry.iris/gnome-extension/metadata.json
+      - install -Dm644 gtk/gnome-extension/extension.js /app/share/com.bevry.iris/gnome-extension/extension.js
+      - install -Dm644 gtk/gnome-extension/gesture.js /app/share/com.bevry.iris/gnome-extension/gesture.js
+    sources:
+      - type: dir
+        path: gtk/src
+        dest: gtk/src
+      - type: file
+        path: gtk/Cargo.toml
+        dest: gtk
+      - type: file
+        path: gtk/Cargo.lock
+        dest: gtk
+      - type: dir
+        path: gtk/assets
+        dest: gtk/assets
+      - type: dir
+        path: gtk/gnome-extension
+        dest: gtk/gnome-extension
+      - type: file
+        path: Sources/Iris/Resources/Changelog.md
+        dest: Sources/Iris/Resources
+      - type: file
+        path: assets/icon.png
+        dest: assets
+      - type: file
+        path: LICENSE
+      - type: file
+        path: LICENSE.md
+      - type: file
+        path: com.bevry.iris.metainfo.xml
+      - flatpak/cargo-sources.json

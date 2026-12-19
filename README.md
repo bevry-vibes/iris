@@ -123,43 +123,43 @@ The signing step gives your builds a stable identity, so the Accessibility permi
 
 ## Linux (Fedora, GTK, Ollama)
 
-This fork adds a native GTK4 app for Fedora Linux in `gtk/` (`iris-gtk`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris. It includes the first-run setup wizard, Settings pages, header menu, tray menu, GNOME shortcuts with a tap-twice Ctrl Quick Fix trigger, direct focused-app Quick Fix through AT-SPI accessibility, automatic translation, word learning, signed updates with Ed25519 and SHA-256 verification, HTTPS Ollama URLs, change explanations, and word guides for definitions, usage, and etymology.
+This fork adds the native GTK4 app **Iris** for Fedora Linux in `gtk/` (command `iris`). It uses a local [Ollama](https://ollama.com) server for Fix and tone checks, with the same prompts, protected-text rules, and diff view as upstream Iris. It includes the first-run setup wizard, Settings pages, header menu, tray menu, GNOME shortcuts with a tap-twice Ctrl Quick Fix trigger, direct focused-app Quick Fix through AT-SPI accessibility, automatic translation, word learning, signed updates with Ed25519 and SHA-256 verification, HTTPS Ollama URLs, change explanations, and word guides for definitions, usage, and etymology.
 
-<img src="docs/images/linux-gtk.png" width="700" alt="Iris GTK window on Fedora: a draft with grammar errors, the fixed result with removed words struck through and added words in pink, and the status 'Fixed 7 words - 3.6s - granite3.3:2b'.">
+<img src="docs/images/linux.png" width="700" alt="Iris window on Fedora: a draft with grammar errors, the fixed result with removed words struck through and added words in pink, and the status 'Fixed 7 words - 3.6s - granite3.3:2b'.">
 
-Requirements: Fedora Linux with `gtk4-devel`, Rust 1.100 (from `rust-toolchain.toml`), and a running Ollama server with an installed model.
+Requirements: Fedora Linux with `gtk4-devel`, Rust 1.100 (from `rust-toolchain.toml`), and a running Ollama server with an installed model. A Flatpak manifest is at `com.bevry.iris.yml`.
 
 ```bash
 sudo dnf install gtk4-devel pkgconf-pkg-config gcc
 ollama serve          # in another terminal, if Ollama is not running as a service
 ollama pull granite3.3:2b
 (cd gtk && cargo test)
-scripts/build-linux-gtk.sh
-scripts/install-linux-gtk.sh
-iris-gtk
+scripts/build-linux.sh
+scripts/install-linux.sh
+iris
 ```
 
-Use the window to paste text, pick **Fix** or a tone, and press **Fix and rewrite** (`Ctrl+Enter`). Open **Settings** for General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, and About. Use the **Menu** button for Check text, Quick Fix, Free model memory, Setup, Settings, updates, About, and Quit. Settings live in `~/.config/bevry-iris-gtk/settings.json`.
+Use the window to paste text, pick **Fix** or a tone, and press **Fix and rewrite** (`Ctrl+Enter`). Open **Settings** for General, Tones, Words, Apps, Shortcuts, Model & memory, Updates, Privacy, and About. Use the **Menu** button for Check text, Quick Fix, Free model memory, Setup, Settings, updates, About, and Quit. Settings live in `~/.config/bevry-iris/settings.json`.
 
-Use **Explain** for the reason behind each change, and **Word guide** for definitions, usage guides, and etymology. Set up system-wide shortcuts from **Settings › Shortcuts**: **Install GNOME shortcuts** enables the default tap-twice Ctrl Quick Fix trigger and the focused-app bridge for Wayland, and **Enable accessibility** lets Quick Fix read and replace the focused text box directly. Run `iris-gtk --quick-fix` to fix the focused text box (or the clipboard when direct access is unavailable). Install available updates from **Settings › Updates**.
+Use **Explain** for the reason behind each change, and **Word guide** for definitions, usage guides, and etymology. Set up system-wide shortcuts from **Settings › Shortcuts**: **Install GNOME shortcuts** enables the default tap-twice Ctrl Quick Fix trigger and the focused-app bridge for Wayland, and **Enable accessibility** lets Quick Fix read and replace the focused text box directly. Run `iris --quick-fix` to fix the focused text box (or the clipboard when direct access is unavailable). Install available updates from **Settings › Updates**.
 
 The binary also runs without a display:
 
 ```bash
-iris-gtk --open
-iris-gtk --quick-fix
-iris-gtk --install-shortcuts
-iris-gtk --check-update
-iris-gtk --install-update
-iris-gtk --smoke-test
-iris-gtk --list-models
-iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
-iris-gtk --check "hey team, i has a error in the deploy script" --mode fix --explain
-iris-gtk --lookup serendipity
-iris-gtk --check "hey, can u look at the deploy" --mode professional --json
+iris --open
+iris --quick-fix
+iris --install-shortcuts
+iris --check-update
+iris --install-update
+iris --smoke-test
+iris --list-models
+iris --check "hey team, i has a error in the deploy script" --mode fix
+iris --check "hey team, i has a error in the deploy script" --mode fix --explain
+iris --lookup serendipity
+iris --check "hey, can u look at the deploy" --mode professional --json
 ```
 
-Read [docs/linux-gtk.md](docs/linux-gtk.md) for Fedora packages, Ollama setup, settings pages, shortcuts, CLI options, and limits.
+Read [docs/linux.md](docs/linux.md) for Fedora packages, Flatpak packaging, Ollama setup, settings pages, shortcuts, CLI options, and limits.
 The GTK app talks to Ollama at `http://127.0.0.1:11434` by default (HTTP or HTTPS) and sends text only to that server, except explicit update checks and downloads from GitHub.
 
 ## Privacy
@@ -186,7 +186,7 @@ Iris is two programs in one app. Its interface is written in Rust with [GPUI](ht
 | Part | What it does |
 |---|---|
 | `gpui/src/` | The cross-platform GPUI app: panel, menu bar slip, setup, Settings (`store.rs`, `tones.rs`, `keys.rs`, `settings.rs`, `pages/`), `textbridge*.rs` (reads the focused box through Accessibility / UIA with a 250 ms timeout and pastes via a temporary clipboard lease), and signed update verification (`update_*.rs`). |
-| `gtk/` | The Fedora Linux GTK4 app (`iris-gtk`). It calls the Ollama HTTP API and ports the Iris prompts, `Protector` rules, `FixGuard`, and `WordDiff` to Rust. |
+| `gtk/` | The Fedora Linux GTK4 app (`iris`). It calls the Ollama HTTP API and ports the Iris prompts, `Protector` rules, `FixGuard`, and `WordDiff` to Rust. |
 | `Protector` | Swaps @mentions, links, code and your words for placeholders before the model sees the text, and refuses an answer that dropped one (`Sources/IrisCore`). |
 | `Rewriter` | Protect, generate, restore, guard: one pipeline for Fix and every tone, each attempt under a time limit (`Sources/IrisCore`). |
 | `Engine` | Iris's models (Gemma 4 & Qwen 3.5, trained for Iris's jobs) on MLX (`Sources/IrisEngine`, run by `gpui/brain`): one shared load, a prefilled prompt cache per tone, unloading when idle or under memory pressure, and a drafter model for fast replies. |
@@ -199,7 +199,7 @@ scripts/build-app.sh                                      # build build/Iris.app
 gpui/scripts/build-app.sh                                 # a development copy (Iris GPUI, on ⌃⌥I) beside the installed Iris
 (cd gpui && cargo run -- --snap <dir>)                    # render all 32 panel states headlessly
 (cd gtk && cargo test)                                    # Linux GTK app, Ollama client, masker, prompts, diff
-scripts/build-linux-gtk.sh                                # Fedora release binary and tarball under dist/
+scripts/build-linux.sh                                # Fedora release binary and tarball under dist/
 ```
 
 Build through the scripts rather than `swift build` or `cargo build` alone: only Xcode's build system compiles MLX's Metal shaders, and the app needs its helper beside it. The look follows a risograph zine: printed paper, pen lines, a pink plate printed off register, brush lettering. The README's pictures come from the interface's headless scenes (`--scene readme-words`, `--scene settings-tones`, etc.).

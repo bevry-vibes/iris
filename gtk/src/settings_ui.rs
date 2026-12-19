@@ -604,16 +604,22 @@ fn shortcuts_page(working: &Rc<RefCell<Settings>>, updaters: &Rc<RefCell<Vec<Upd
 	page.append(&install_row);
 	page.append(&status);
 	page.append(&hint(
-		"Install GNOME shortcuts writes the Iris Quick Fix GNOME Shell extension (tap Ctrl twice and focused-app detection on Wayland) and registers the custom shortcuts for iris-gtk --open and iris-gtk --quick-fix.",
+		"Install GNOME shortcuts writes the Iris Quick Fix GNOME Shell extension (tap Ctrl twice and focused-app detection on Wayland) and registers the custom shortcuts for iris --open and iris --quick-fix.",
 	));
 	page.append(&hint("Inside Iris, Ctrl+Enter checks the text."));
 	page.append(&heading("Accessibility"));
-	let a11y_status = hint(if accessibility::accessibility_enabled() {
+	let flatpak = updates::is_flatpak();
+	let a11y_status = hint(if flatpak {
+		"Accessibility is controlled by the host desktop in Flatpak. Turn it on in GNOME Settings or with host Iris."
+	} else if accessibility::accessibility_enabled() {
 		"Accessibility is on. Quick Fix can read and replace the focused text box directly."
 	} else {
 		"Accessibility is off. Quick Fix uses the clipboard unless accessibility is on."
 	});
 	let a11y_button = Button::with_label("Enable accessibility");
+	if flatpak {
+		a11y_button.set_sensitive(false);
+	}
 	let a11y_row = GtkBox::new(Orientation::Horizontal, 8);
 	a11y_row.append(&a11y_button);
 	page.append(&a11y_row);
@@ -677,7 +683,7 @@ fn shortcuts_page(working: &Rc<RefCell<Settings>>, updaters: &Rc<RefCell<Vec<Upd
 			Err(error) => set_status(&a11y_status, &error, true),
 		});
 	}
-	if accessibility::accessibility_enabled() {
+	if !flatpak && accessibility::accessibility_enabled() {
 		a11y_button.set_sensitive(false);
 	}
 	page
@@ -989,7 +995,7 @@ fn updates_page() -> GtkBox {
 	let page = page_box();
 	page.append(&heading("Updates"));
 	page.append(&hint(&format!(
-		"This copy is iris-gtk {} (fork of upstream Iris 0.10.1).",
+		"This copy is iris {} (fork of upstream Iris 0.10.1).",
 		env!("CARGO_PKG_VERSION")
 	)));
 	let row = GtkBox::new(Orientation::Horizontal, 8);
@@ -1006,9 +1012,12 @@ fn updates_page() -> GtkBox {
 	row.append(&install);
 	row.append(&status);
 	page.append(&row);
-	page.append(&hint(
-		"Install update downloads the GitHub release tarball and its SHA-256 checksum, verifies them, and replaces ~/.local/bin/iris-gtk. Restart Iris after installing.",
-	));
+	let flatpak = updates::is_flatpak();
+	page.append(&hint(if flatpak {
+		"This copy runs in Flatpak. Update it with: flatpak update com.bevry.iris"
+	} else {
+		"Install update downloads the GitHub release tarball plus its Ed25519 signature and SHA-256 checksum, verifies them, and replaces ~/.local/bin/iris. Restart Iris after installing."
+	}));
 	let available: Rc<RefCell<Option<(String, UpdateAsset)>>> = Rc::new(RefCell::new(None));
 	{
 		let action_check = check.clone();
@@ -1040,7 +1049,11 @@ fn updates_page() -> GtkBox {
 							set_status(&done_status, &format!("You have the latest version ({latest})."), false);
 						}
 						Ok(UpdateStatus::Available { latest, url, asset, .. }) => {
-							let installable = asset.filter(|asset| asset.checksum_url.is_some());
+							let installable = if flatpak {
+								None
+							} else {
+								asset.filter(|asset| asset.checksum_url.is_some() && asset.signature_url.is_some())
+							};
 							if let Some(asset) = installable {
 								*done_available.borrow_mut() = Some((latest.clone(), asset));
 								done_install.set_sensitive(true);
@@ -1048,6 +1061,14 @@ fn updates_page() -> GtkBox {
 									&done_status,
 									&format!(
 										"Version {latest} is available. Choose Install update to download and install it."
+									),
+									false,
+								);
+							} else if flatpak {
+								set_status(
+									&done_status,
+									&format!(
+										"Version {latest} is available. Update with: flatpak update com.bevry.iris"
 									),
 									false,
 								);
@@ -1152,7 +1173,7 @@ fn privacy_page() -> GtkBox {
 		"Reads only the focused text box when you use Quick Fix, or what you paste, type, or copy. It never scans other apps, and accessibility refuses password fields.",
 	));
 	page.append(&hint(
-		"Keeps no history: results are not saved to disk. Settings stay in ~/.config/bevry-iris-gtk/settings.json.",
+		"Keeps no history: results are not saved to disk. Settings stay in ~/.config/bevry-iris/settings.json.",
 	));
 	page.append(&hint(
 		"Never sends for you: Iris puts the answer in the editor or clipboard. You still press send.",
@@ -1167,7 +1188,7 @@ fn about_page() -> GtkBox {
 	let page = page_box();
 	page.append(&heading("Iris"));
 	page.append(&hint(&format!(
-		"iris-gtk {} for Fedora Linux, a fork of Iris by Abhishek (imaxisXD/iris).",
+		"iris {} for Fedora Linux, a fork of Iris by Abhishek (imaxisXD/iris).",
 		env!("CARGO_PKG_VERSION")
 	)));
 	page.append(&hint(

@@ -94,5 +94,5 @@ dist/
 # llama.cpp built or fetched from scripts/llama/PIN (scripts/llama/build-stripped.sh)
 Vendor/llama.cpp/
 
-# Linux GTK build output (scripts/build-linux-gtk.sh stages here)
+# Linux build output (scripts/build-linux.sh stages here)
 gtk/target/

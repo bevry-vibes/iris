@@ -1,13 +1,13 @@
-# Iris GTK on Fedora with Ollama
+# Iris on Fedora with Ollama
 
-`gtk/` contains `iris-gtk`, a native GTK4 front end for Iris on Fedora Linux.
+`gtk/` contains `iris`, a native GTK4 front end for Iris on Fedora Linux.
 It uses Ollama as the local model backend and keeps the upstream macOS and Windows applications unchanged.
 
-![Iris GTK window after a Fix check with Ollama](images/linux-gtk.png)
+![Iris window after a Fix check with Ollama](images/linux.png)
 
-![Iris Settings with the Ollama server URL and model list](images/linux-gtk-settings.png)
+![Iris Settings with the Ollama server URL and model list](images/linux-settings.png)
 
-![Iris setup wizard](images/linux-gtk-setup.png)
+![Iris setup wizard](images/linux-setup.png)
 
 ## Requirements
 
@@ -44,16 +44,44 @@ Optional desktop tools:
 
 ```bash
 (cd gtk && cargo test)
-scripts/build-linux-gtk.sh
-scripts/install-linux-gtk.sh
-iris-gtk
+scripts/build-linux.sh
+scripts/install-linux.sh
+iris
 ```
 
-`scripts/build-linux-gtk.sh` builds the release binary, stages it in `dist/iris-gtk-linux-<arch>/`, and writes `dist/iris-gtk-linux-<arch>.tar.gz` with a `.sha256` file.
-`scripts/install-linux-gtk.sh` installs the binary to `~/.local/bin/iris-gtk`, the desktop entry to `~/.local/share/applications/com.bevry.iris-gtk.desktop`, and the icon to the hicolor icon theme.
+`scripts/build-linux.sh` builds the release binary, stages it in `dist/iris-linux-<arch>/`, and writes `dist/iris-linux-<arch>.tar.gz` with a `.sha256` file.
+`scripts/install-linux.sh` installs the binary to `~/.local/bin/iris`, the desktop entry to `~/.local/share/applications/com.bevry.iris.desktop`, and the icon to the hicolor icon theme.
 Set `PREFIX` or `XDG_DATA_HOME` to change the install locations.
 
-The `release` GitHub Actions workflow builds the same Linux tarball and SHA-256 checksum for tags matching `v*`, signs the tarball with Ed25519 (`openssl pkeyutl`), verifies it against `gtk/assets/iris-release-public.pem`, and attaches the `.tar.gz`, `.tar.gz.sha256`, and `.tar.gz.sig` files to the GitHub release. The private key is stored only in the repository secret `IRIS_RELEASE_SIGNING_KEY`.
+The `release` GitHub Actions workflow builds Linux tarballs for x86_64 and aarch64 on tags matching `v*`, signs each tarball with Ed25519 (`openssl pkeyutl`), verifies it against `gtk/assets/iris-release-public.pem`, and attaches every `.tar.gz`, `.tar.gz.sha256`, and `.tar.gz.sig` file to the GitHub release. The private key is stored only in the repository secret `IRIS_RELEASE_SIGNING_KEY`.
+
+## Flatpak
+
+The repository root contains `com.bevry.iris.yml` and `com.bevry.iris.metainfo.xml`.
+The manifest builds against `org.gnome.Platform//51` with `/usr/lib/sdk/rust-stable/bin` and vendored Cargo sources in `flatpak/cargo-sources.json`. Clipboard commands are forwarded to the host with `flatpak-spawn --host`.
+
+Install Flatpak and `flatpak-builder` on Fedora, add Flathub, and build:
+
+```bash
+sudo dnf install flatpak flatpak-builder
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51 org.freedesktop.Sdk.Extension.rust-stable//26.08
+flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build com.bevry.iris.yml
+flatpak build-bundle flatpak-repo iris.flatpak com.bevry.iris
+flatpak install --user ./iris.flatpak
+flatpak run com.bevry.iris
+```
+
+Flatpak app ID: `com.bevry.iris`.
+Inside the sandbox the command is still `iris`, settings live under `~/.var/app/com.bevry.iris/config/bevry-iris/settings.json`, and Clipboard Quick Fix uses the host's `wl-clipboard`, `xsel`, or `xclip` through `flatpak-spawn --host`.
+
+Flatpak limits:
+
+- Updates are managed by Flatpak: use `flatpak update com.bevry.iris`. **Install update** and `--install-update` explain this instead of replacing files inside the sandbox.
+- GNOME shortcuts and the Iris Quick Fix extension cannot be installed from inside the sandbox. Install them from a host build with `iris --install-shortcuts`, or copy the bundled extension files from `/app/share/com.bevry.iris/gnome-extension` into the host's `~/.local/share/gnome-shell/extensions/iris-quickfix@bevry.org/`.
+- Accessibility is controlled by the host desktop; enable it in GNOME Settings or with host Iris. AT-SPI reads the focused text box through the shared accessibility bus when it is enabled.
+- Clipboard Quick Fix needs `wl-clipboard` (Wayland) or `xsel`/`xclip` (X11) installed on the host, because the sandbox forwards clipboard commands through `flatpak-spawn --host` so the selection owner survives after the sandboxed CLI exits.
+- XDG autostart written inside the sandbox is app-local; start Iris through Flatpak instead of the host Settings autostart toggle.
 
 ## Use the window
 
@@ -101,9 +129,9 @@ Safety rules match upstream Iris:
 
 The default Quick Fix trigger is **TapCtrl**: tap the left or right Ctrl key twice (each tap under 300 ms, the second within 400 ms of the first release).
 **Settings › Shortcuts › Install GNOME shortcuts** installs the embedded `iris-quickfix@bevry.org` GNOME Shell extension that watches for this gesture and writes the focused window's app id so per-app tones and excluded apps work on native Wayland too.
-It also registers `iris-gtk --open` as a GNOME custom shortcut.
+It also registers `iris --open` as a GNOME custom shortcut.
 You can replace `TapCtrl` with a key chord such as `Ctrl+Alt+Shift+G`; the extension then leaves the tap gesture idle while continuing to report the focused app.
-Run `iris-gtk --install-shortcuts` to do the same from a terminal.
+Run `iris --install-shortcuts` to do the same from a terminal.
 
 ## Settings pages
 
@@ -115,42 +143,42 @@ Open **Settings** to change:
 - **Apps**: apps where Iris is turned off (password managers are on the list at start) and a starting tone for each app.
 - **Shortcuts**: Open Iris and Quick Fix triggers, **Enable accessibility**, and **Install GNOME shortcuts**.
 - **Model & memory**: Ollama server URL, model list, **Disable model thinking**, loaded models, **Free model memory**, and **Pull a model**.
-- **Updates**: check GitHub releases, **Install update** when a Linux package with a SHA-256 checksum is attached, and read the upstream changelog.
+- **Updates**: check GitHub releases, **Install update** when a signed Linux package with a SHA-256 checksum is attached, and read the upstream changelog.
 - **Privacy** and **About**.
 
-Settings are stored in `~/.config/bevry-iris-gtk/settings.json` (or under `$XDG_CONFIG_HOME`).
+Settings are stored in `~/.config/bevry-iris/settings.json` (or under `$XDG_CONFIG_HOME`).
 Iris remembers the main-window position and size in `windowGeometry` and restores them on the next launch, clamped to the current screen layout.
-It uses the X11 backend through XWayland for this placement. Set `IRIS_GTK_BACKEND=wayland` to force native Wayland; window position restore is not available on Wayland.
+It uses the X11 backend through XWayland for this placement. Set `IRIS_BACKEND=wayland` to force native Wayland; window position restore is not available on Wayland.
 Context menus use the stock GTK widgets and theme.
 
-**Install update** downloads the release tarball and its `.sha256` checksum from GitHub, verifies the checksum in Rust, unpacks the archive with `tar`, and atomically replaces `~/.local/bin/iris-gtk`.
+**Install update** downloads the release tarball, its Ed25519 `.sig` signature, and its `.sha256` checksum from GitHub, verifies both in Rust, unpacks the archive with `tar`, and atomically replaces `~/.local/bin/iris`.
 Restart Iris after installing.
-If a release has no Linux package or checksum, the Updates page shows the release link instead.
+If a release has no signed and checksummed Linux package for the current architecture, the Updates page shows the release link instead. Flatpak builds update through Flatpak rather than installing over the sandbox.
 
 ## Command line
 
 The binary also runs without a display:
 
 ```bash
-iris-gtk --open
-iris-gtk --quick-fix
-iris-gtk --install-shortcuts
-iris-gtk --check-update
-iris-gtk --install-update
-iris-gtk --smoke-test
-iris-gtk --list-models
-iris-gtk --check "hey team, i has a error in the deploy script" --mode fix
-iris-gtk --check "hey team, i has a error in the deploy script" --mode fix --explain
-iris-gtk --check "hey, can u look at the deploy" --mode professional --model qwen3:1.7b --json
-iris-gtk --lookup serendipity
-printf 'hey team, i has a error' | iris-gtk --check - --mode fix
+iris --open
+iris --quick-fix
+iris --install-shortcuts
+iris --check-update
+iris --install-update
+iris --smoke-test
+iris --list-models
+iris --check "hey team, i has a error in the deploy script" --mode fix
+iris --check "hey team, i has a error in the deploy script" --mode fix --explain
+iris --check "hey, can u look at the deploy" --mode professional --model qwen3:1.7b --json
+iris --lookup serendipity
+printf 'hey team, i has a error' | iris --check - --mode fix
 ```
 
 The `--open` command opens the window or focuses the running window.
 The `--quick-fix` command fixes the focused text box when accessibility is on, or the clipboard otherwise, and shows a notification when `notify-send` is available.
 The `--install-shortcuts` command writes and enables the Iris Quick Fix GNOME Shell extension and installs the configured GNOME shortcuts. On Wayland, GNOME Shell does not discover a newly installed extension until the next login, so the command queues it in `org.gnome.shell enabled-extensions` and asks for a logout and login.
 The `--check-update` command asks GitHub for the latest fork release and prints whether a newer release exists.
-The `--install-update` command downloads the latest Linux release tarball, its Ed25519 `.sig` signature, and its `.sha256` checksum, verifies both, and installs the binary into `~/.local/bin/iris-gtk` (or `IRIS_UPDATE_BIN`). It can also reinstall the current release.
+The `--install-update` command downloads the latest Linux release tarball, its Ed25519 `.sig` signature, and its `.sha256` checksum, verifies both, and installs the binary into `~/.local/bin/iris` (or `IRIS_UPDATE_BIN`). It can also reinstall the current release.
 
 Options:
 
@@ -165,15 +193,15 @@ Environment variables:
 
 - `OLLAMA_HOST`: default Ollama server when the settings file has no URL.
 - `IRIS_OLLAMA_MODEL`: default model when the settings file has no model.
-- `IRIS_GTK_HOME`: directory that holds `settings.json`, for tests.
+- `IRIS_HOME`: directory that holds `settings.json`, for tests.
 - `IRIS_UPDATE_BIN`: override the binary installed by **Install update** or `--install-update`, for tests.
-- `IRIS_GTK_BACKEND=wayland`: use native Wayland instead of XWayland.
-- `IRIS_GTK_NO_TRAY=1`: do not start the StatusNotifierItem tray.
-- `IRIS_GTK_SKIP_SETUP=1`: skip the first-run setup wizard.
-- `IRIS_GTK_PREFILL`: initial editor text, for tests.
-- `IRIS_GTK_AUTOCHECK`: start a check at launch when set, for tests and screenshots.
-- `IRIS_GTK_OPEN_SETTINGS`: open Settings at launch, for tests.
-- `IRIS_GTK_OPEN_SETUP`: open Setup at launch, for tests.
+- `IRIS_BACKEND=wayland`: use native Wayland instead of XWayland.
+- `IRIS_NO_TRAY=1`: do not start the StatusNotifierItem tray.
+- `IRIS_SKIP_SETUP=1`: skip the first-run setup wizard.
+- `IRIS_PREFILL`: initial editor text, for tests.
+- `IRIS_AUTOCHECK`: start a check at launch when set, for tests and screenshots.
+- `IRIS_OPEN_SETTINGS`: open Settings at launch, for tests.
+- `IRIS_OPEN_SETUP`: open Setup at launch, for tests.
 
 ## How it works
 
@@ -216,9 +244,9 @@ If the model drops or duplicates a placeholder, Iris rejects the answer and keep
 - XTest synthetic keys do not work for XWayland apps under GNOME Wayland; XTest is only used on X11 sessions. X11 XTest cannot tell a password field from a normal field, so keep password managers in **Settings › Apps** on X11 sessions without accessibility.
 - Tap-twice Ctrl and native Wayland focused-app detection need the Iris Quick Fix GNOME Shell extension (GNOME Shell 45–51). Without it, per-app tones and excluded apps match X11/XWayland window classes and AT-SPI application names.
 - Per-app tones and excluded apps match app ids, window classes, or AT-SPI application names.
-- GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris-gtk --install-shortcuts`. On GNOME Wayland the running Shell cannot load a freshly written extension; it is queued in `org.gnome.shell enabled-extensions`, so log out and back in once to activate tap-twice Ctrl and action the focused-app bridge. The gesture state machine is covered by `gjs` unit tests; live extension activation requires that re-login.
+- GNOME custom shortcuts and the extension are installed by the **Install GNOME shortcuts** button or `iris --install-shortcuts`. On GNOME Wayland the running Shell cannot load a freshly written extension; it is queued in `org.gnome.shell enabled-extensions`, so log out and back in once to activate tap-twice Ctrl and action the focused-app bridge. The gesture state machine is covered by `gjs` unit tests; live extension activation requires that re-login.
 - The GNOME top bar shows the tray icon only with an AppIndicator extension. The header **Menu** button always has the same actions.
 - The GTK app talks to an HTTP or HTTPS Ollama URL. HTTPS uses `ureq` with rustls and public root certificates; private or self-signed certificate authorities are not supported yet.
 - Input is limited to 6000 characters per check, matching upstream Iris.
-- Update checks and installs contact GitHub only when you ask (or launch with automatic checks on). Self-update needs a release with the matching Linux tarball, `.sig`, and `.sha256` assets; otherwise it shows the release link. The release workflow currently publishes x86_64 packages.
+- Update checks and installs contact GitHub only when you ask (or launch with automatic checks on). Self-update needs a release with matching Linux tarball, `.sig`, and `.sha256` assets for x86_64 or aarch64; otherwise it shows the release link.
 - The selected Ollama model controls the quality of the fix, rewrite, explanation, translation, and word guide. Small models can make small or incorrect edits.

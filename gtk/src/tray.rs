@@ -35,7 +35,7 @@ fn action(label: &str, event: TrayAction) -> MenuItem<IrisTray> {
 
 impl ksni::Tray for IrisTray {
 	fn id(&self) -> String {
-		"com.bevry.iris-gtk".into()
+		"com.bevry.iris".into()
 	}
 
 	fn title(&self) -> String {
@@ -51,7 +51,7 @@ impl ksni::Tray for IrisTray {
 	}
 
 	fn icon_name(&self) -> String {
-		"com.bevry.iris-gtk".into()
+		"com.bevry.iris".into()
 	}
 
 	fn tool_tip(&self) -> ToolTip {

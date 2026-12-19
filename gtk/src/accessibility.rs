@@ -193,7 +193,7 @@ fn self_app(name: &str, pid: Option<u32>) -> bool {
 	}
 	let lower = name.to_lowercase();
 	lower == "iris"
-		|| lower.contains("iris-gtk")
+		|| lower == "com.bevry.iris"
 		|| lower.contains("bevry-iris")
 		|| lower.contains("xdg-desktop-portal")
 		|| lower.contains("mutter-x11-frames")
@@ -363,7 +363,7 @@ fn sort_by_preferred(entries: &mut [AppEntry], preferred: Option<&str>) {
 /// Finds the focused editable text box and reads its selected text, or the whole box.
 /// Excluded apps are detected but never read. Password fields are refused.
 pub fn capture_focused(excluded: &dyn Fn(&str) -> bool, preferred_app: Option<&str>) -> Result<Captured, FocusError> {
-	if !accessibility_enabled() {
+	if !crate::updates::is_flatpak() && !accessibility_enabled() {
 		return Err(unavailable(
 			"Accessibility is off. Enable it in Setup or Settings, or copy the text and use the clipboard.",
 		));
@@ -414,7 +414,7 @@ pub fn capture_focused(excluded: &dyn Fn(&str) -> bool, preferred_app: Option<&s
 
 /// Returns the application name of the currently focused accessible app, when available.
 pub fn focused_app(preferred_app: Option<&str>) -> Option<String> {
-	if !accessibility_enabled() {
+	if !crate::updates::is_flatpak() && !accessibility_enabled() {
 		return None;
 	}
 	let conn = connect().ok()?;
@@ -505,6 +505,9 @@ pub fn accessibility_enabled() -> bool {
 
 /// Turns on the GNOME accessibility bridge with gsettings.
 pub fn enable_accessibility() -> Result<(), String> {
+	if crate::updates::is_flatpak() {
+		return Err("Accessibility is controlled by the host desktop in Flatpak. Enable it in GNOME Settings or from host Iris.".into());
+	}
 	let output = Command::new("gsettings")
 		.args(["set", "org.gnome.desktop.interface", "toolkit-accessibility", "true"])
 		.output()
